@@ -3,6 +3,7 @@
 const TITLES = {
   dashboard: "Home",
   scanner: "Scanner",
+  assistant: "AI Assistant",
   scamdb: "Scam Database",
   history: "History",
   emergency: "Helpline 1930",
@@ -10,21 +11,8 @@ const TITLES = {
   about: "About",
 };
 
-const SAMPLES = {
-  "qr-scam": "upi://pay?pa=sbi-refund-helpdesk@okaxis&pn=Instant%20Cashback&am=8500&tn=Claim%20your%20prize%20refund%20enter%20PIN",
-  "qr-link": "https://bit.ly/wedding-invite-apk",
-  "qr-safe": "https://cybercrime.gov.in/",
-  "url-phish": "http://sbi-kyc-verify-now.top/account/update?redirect=https://evil.example",
-  "url-short": "https://bit.ly/wedding-offer",
-  "url-ip": "http://192.168.10.25/hdfc-login/verify.apk",
-  "url-safe": "https://cybercrime.gov.in/",
-  "msg-wedding": "Dear friend, you are invited to our wedding! Click here to view your wedding invitation card: https://wedding-invite-apk.xyz/card.apk",
-  "msg-kyc": "URGENT!!! Your SBI bank account KYC is suspended today. Share OTP immediately or visit http://sbi-kyc-verify-now.top to avoid permanent block!",
-  "msg-job": "Part-time job work from home! Earn ₹5000 daily income from Telegram task. Claim your bonus now — limited slots!",
-  "msg-safe": "Hey team, remember we have our meeting tomorrow at 10 AM in room C-304.",
-};
-
-const LS_HIST = "cyber_nova_history_v1";
+const LS_HIST_PREFIX = "cyber_nova_history_v2:";
+const LS_CHAT_PREFIX = "cyber_nova_chat_v1:";
 const LS_DB = "cyber_nova_scamdb_v1";
 const LS_THEME = "cyber_nova_theme_v1";
 const LS_API = "cyber_nova_api_base_v1";
@@ -111,6 +99,7 @@ function goTab(id) {
   closeDrawer();
   if (id === "dashboard") refreshHealth();
   if (id === "scanner") setScanMode(state.scanMode);
+  if (id === "assistant") renderChat();
   if (id === "scamdb") loadDb();
   if (id === "history") loadHistory();
   if (id === "download") checkDownloads();
@@ -155,6 +144,7 @@ function updateUserUI() {
   $("#userName").textContent = state.user.full_name || "User";
   $("#userEmail").textContent = state.user.email || "";
   $("#greetingTitle").textContent = `${greeting()}, ${firstName(state.user.full_name)}`;
+  refreshHealth();
 }
 
 function showAuthErr(msg) {
@@ -385,6 +375,9 @@ async function handleSignOut() {
   localStorage.removeItem(LS_TOKEN);
   localStorage.removeItem(LS_USER);
   state.user = null;
+  $("#scanResult").innerHTML = "";
+  $("#historyBody").innerHTML = "";
+  $("#chatFeed").innerHTML = "";
   goTab("dashboard");
   updateUserUI();
   toast("Signed out");
@@ -392,21 +385,32 @@ async function handleSignOut() {
 
 async function handleDeleteAccount() {
   if (!state.user || !confirm("Permanently delete your account? This cannot be undone.")) return;
+  const emailToDrop = state.user.email;
   const tok = localStorage.getItem(LS_TOKEN) || "";
   if (state.authMode === "server" && state.online && tok && !tok.startsWith("local:")) {
     await fetch(apiUrl("/api/auth/me"), { method: "DELETE", headers: { Authorization: `Bearer ${tok}` } }).catch(() => {});
   } else {
-    saveLocalUsers(getLocalUsers().filter((u) => u.email !== state.user.email));
+    saveLocalUsers(getLocalUsers().filter((u) => u.email !== emailToDrop));
+  }
+  if (emailToDrop) {
+    localStorage.removeItem(LS_HIST_PREFIX + emailToDrop.toLowerCase());
+    localStorage.removeItem(LS_CHAT_PREFIX + emailToDrop.toLowerCase());
   }
   localStorage.removeItem(LS_TOKEN);
   localStorage.removeItem(LS_USER);
   state.user = null;
+  $("#scanResult").innerHTML = "";
+  $("#historyBody").innerHTML = "";
+  $("#chatFeed").innerHTML = "";
   goTab("dashboard");
   updateUserUI();
   toast("Account deleted");
 }
 
-// ---------- Local Storage Fallback ----------
+// ---------- Local Storage Fallback (Scoped Per Account) ----------
+function currentAcctKey() {
+  return (state.user?.email || "guest").toLowerCase();
+}
 function getDb() {
   try {
     const raw = localStorage.getItem(LS_DB);
@@ -416,11 +420,82 @@ function getDb() {
   return [...SEED_DB];
 }
 function saveDb(list) { localStorage.setItem(LS_DB, JSON.stringify(list)); }
-function getHist() { try { return JSON.parse(localStorage.getItem(LS_HIST) || "[]"); } catch { return []; } }
+function getHist() {
+  try { return JSON.parse(localStorage.getItem(LS_HIST_PREFIX + currentAcctKey()) || "[]"); }
+  catch { return []; }
+}
 function addHist(item) {
+  const key = LS_HIST_PREFIX + currentAcctKey();
   const l = getHist();
   l.unshift({ id: Date.now(), created_at: new Date().toISOString(), ...item });
-  localStorage.setItem(LS_HIST, JSON.stringify(l.slice(0, 100)));
+  localStorage.setItem(key, JSON.stringify(l.slice(0, 100)));
+}
+function clearLocalHist() {
+  localStorage.removeItem(LS_HIST_PREFIX + currentAcctKey());
+}
+
+// ---------- AI Assistant (Scoped Per Account) ----------
+function getChat() {
+  try { return JSON.parse(localStorage.getItem(LS_CHAT_PREFIX + currentAcctKey()) || "[]"); }
+  catch { return []; }
+}
+function saveChat(list) {
+  localStorage.setItem(LS_CHAT_PREFIX + currentAcctKey(), JSON.stringify(list.slice(-40)));
+}
+function renderChat(typing = false) {
+  const feed = $("#chatFeed");
+  if (!feed) return;
+  const list = getChat();
+  if (!list.length && !typing) {
+    feed.innerHTML = `<div class="chat-msg assistant">Hi ${esc(firstName(state.user?.full_name))}! I'm your CYBER NOVA AI Safety Assistant. Ask me about suspicious links, QR payments, fake APKs, OTP scams, or what to do after a scam.<span class="chat-msg-meta">CYBER NOVA AI</span></div>`;
+    return;
+  }
+  feed.innerHTML = list.map((m) => `
+    <div class="chat-msg ${m.role === "user" ? "user" : "assistant"}">${esc(m.content)}${m.meta ? `<span class="chat-msg-meta">${esc(m.meta)}</span>` : ""}</div>
+  `).join("") + (typing ? `<div class="chat-msg assistant"><span class="typing-dots"><span></span><span></span><span></span></span></div>` : "");
+  feed.scrollTop = feed.scrollHeight;
+}
+async function handleChatSend(e) {
+  e.preventDefault();
+  const inp = $("#chatInput");
+  const btn = $("#chatSendBtn");
+  const msg = inp.value.trim();
+  if (!msg) return;
+  const history = getChat();
+  history.push({ role: "user", content: msg });
+  saveChat(history);
+  inp.value = "";
+  btn.disabled = true;
+  renderChat(true);
+
+  let reply = "";
+  let meta = "Offline guidance";
+  if (state.online) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 16000);
+      const r = await fetch(apiUrl("/api/assistant/chat"), {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ message: msg, history: history.slice(-8) }),
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      const ct = r.headers.get("content-type") || "";
+      if (r.ok && ct.includes("application/json")) {
+        const d = await r.json();
+        reply = d.reply || "";
+        meta = d.ai_used ? `CYBER NOVA AI · ${d.model || "gemini-helium"}` : "Offline guidance";
+      }
+    } catch (_) {}
+  }
+  if (!reply) {
+    reply = "I couldn't reach the AI server right now. Check any suspicious link, QR code, message, or APK in the Scanner tools. Never share OTPs or PINs, and call 1930 for urgent financial fraud in India.";
+  }
+  history.push({ role: "assistant", content: reply, meta });
+  saveChat(history);
+  btn.disabled = false;
+  renderChat(false);
 }
 
 // ---------- Local Rule Analyzer ----------
@@ -564,7 +639,7 @@ async function refreshHealth() {
   const canTry = apiBase() || (location.protocol !== "file:" && location.protocol !== "capacitor:");
   if (!canTry) return setOffline(dot, st);
   try {
-    const r = await fetch(apiUrl("/api/health"), { cache: "no-store" });
+    const r = await fetch(apiUrl("/api/health"), { cache: "no-store", headers: authHeaders() });
     if (!r.ok) throw new Error();
     const d = await r.json();
     state.online = true;
@@ -670,7 +745,7 @@ async function analyze(type, content, btn) {
       try {
         const r = await fetch(apiUrl("/api/analyze"), {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: authHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({ type, content: text, use_ai: true }),
           signal: controller.signal,
         });
@@ -713,7 +788,7 @@ async function inspectApk() {
     if (state.online) {
       const fd = new FormData();
       fd.append("file", state.apkFile);
-      const r = await fetch(apiUrl("/api/analyze/apk"), { method: "POST", body: fd });
+      const r = await fetch(apiUrl("/api/analyze/apk"), { method: "POST", headers: authHeaders(), body: fd });
       data = await r.json();
       if (!r.ok) throw new Error(data.error || "Inspection failed");
     } else {
@@ -871,12 +946,18 @@ async function addDbEntry(entry) {
 }
 
 async function loadHistory() {
-  const items = state.online
-    ? ((await (await fetch(apiUrl("/api/history?limit=60"))).json()).items || [])
-    : getHist();
+  let items = [];
+  if (state.online && state.authMode === "server") {
+    try {
+      const r = await fetch(apiUrl("/api/history?limit=60"), { headers: authHeaders() });
+      if (r.ok) items = (await r.json()).items || [];
+    } catch (_) {}
+  } else {
+    items = getHist();
+  }
   $("#historyBody").innerHTML = items.length
     ? items.map((h) => `<tr><td style="color:var(--ink-muted);white-space:nowrap">${esc((h.created_at || "").replace("T", " ").slice(0, 16))}</td><td>${esc((h.scan_type || "").toUpperCase())}</td><td style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(h.target_preview)}</td><td><span class="risk-pill ${slug(h.risk_level)}" style="padding:2px 8px;font-size:0.72rem">${esc(h.risk_level)}</span></td><td><strong>${esc(h.score)}</strong></td></tr>`).join("")
-    : `<tr><td colspan="5" style="color:var(--ink-muted)">No checks yet.</td></tr>`;
+    : `<tr><td colspan="5" style="color:var(--ink-muted)">No checks saved in this account yet.</td></tr>`;
 }
 
 // ---------- Wire Events ----------
@@ -925,14 +1006,16 @@ function init() {
   });
   $("#heroCameraBtn").addEventListener("click", () => { goTab("scanner"); setScanMode("qr"); startCamera(); });
 
-  // Samples & Clear
-  $$("[data-sample]").forEach((b) => b.addEventListener("click", () => {
-    const k = b.dataset.sample;
-    if (k.startsWith("qr-")) $("#qrInput").value = SAMPLES[k];
-    if (k.startsWith("url-")) $("#urlInput").value = SAMPLES[k];
-    if (k.startsWith("msg-")) $("#msgInput").value = SAMPLES[k];
-  }));
+  // Clear buttons
   $$("[data-clear]").forEach((b) => b.addEventListener("click", () => { const el = document.getElementById(b.dataset.clear); if (el) el.value = ""; }));
+
+  // AI Assistant chat
+  $("#chatForm").addEventListener("submit", handleChatSend);
+  $("#chatClearBtn").addEventListener("click", () => {
+    localStorage.removeItem(LS_CHAT_PREFIX + currentAcctKey());
+    renderChat(false);
+    toast("Chat cleared");
+  });
 
   // Scanner buttons
   $("#qrAnalyzeBtn").addEventListener("click", () => analyze("qr", $("#qrInput").value, $("#qrAnalyzeBtn")));
@@ -970,10 +1053,10 @@ function init() {
   });
   $("#dbSearch").addEventListener("input", loadDb);
   $("#clearHistoryBtn").addEventListener("click", async () => {
-    if (state.online) {
+    if (state.online && state.authMode === "server") {
       const r = await fetch(apiUrl("/api/history"), { method: "DELETE", headers: authHeaders() });
       if (!r.ok) return toast((await r.json().catch(() => ({}))).error || "Sign in required");
-    } else localStorage.removeItem(LS_HIST);
+    } else clearLocalHist();
     loadHistory();
     refreshHealth();
     toast("History cleared");

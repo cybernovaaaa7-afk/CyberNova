@@ -356,3 +356,99 @@ def enhance_with_gemini(
         ai_info["note"] = "Gemini API call failed; fell back to local rule-based analysis."
 
     return ai_info
+
+
+ASSISTANT_SYSTEM_PROMPT = (
+    "You are the CYBER NOVA AI Safety Assistant — a calm, concise, everyday cybersecurity helper. "
+    "Answer questions about suspicious links, QR codes, OTP/UPI scams, fake APKs, phishing, account safety, "
+    "and fraud recovery in clear plain language (short paragraphs or brief bullet points). "
+    "Never ask users to share real passwords, OTPs, PINs, or card numbers. "
+    "When someone suspects active financial fraud in India, advise calling Helpline 1930 and reporting at cybercrime.gov.in. "
+    "Be honest: never claim a check can guarantee 100% safety."
+)
+
+
+def _offline_assistant_reply(user_message: str) -> str:
+    m = user_message.lower()
+    if any(k in m for k in ("1930", "money", "lost", "scammed", "fraud", "paid", "debited", "stolen")):
+        return (
+            "If you suspect financial fraud or unauthorized payment:\n"
+            "1. Call India's National Cyber Crime Helpline **1930** right away.\n"
+            "2. Block your card, UPI ID, or net banking in your bank app.\n"
+            "3. Save screenshots, URLs, phone numbers, and transaction UTR IDs.\n"
+            "4. File an official complaint at cybercrime.gov.in."
+        )
+    if any(k in m for k in ("apk", "install", "app", "wedding", "file")):
+        return (
+            "Do not install APK files sent over WhatsApp, SMS, or Telegram.\n"
+            "If already installed: turn on **Airplane Mode**, disable unfamiliar Accessibility / Device Admin settings, "
+            "uninstall the app, and avoid banking apps until your phone is scanned."
+        )
+    if any(k in m for k in ("qr", "upi", "pin", "refund", "cashback")):
+        return (
+            "Remember the golden rule: scanning a QR code or entering your UPI PIN can only **send** money — "
+            "you never need to scan a QR or enter a PIN to receive money or a refund."
+        )
+    if any(k in m for k in ("otp", "password", "kyc", "block", "suspend")):
+        return (
+            "No legitimate bank or government agency asks for your OTP, PIN, or password over calls, SMS, or links. "
+            "Always verify directly inside the official bank app or website typed manually."
+        )
+    return (
+        "The live AI service is temporarily unavailable, so I'm giving quick offline guidance. "
+        "You can paste any suspicious link, QR code, message, or APK in the Scanner tools above, "
+        "and remember: never share OTPs/PINs or install unknown APKs. For active fraud in India, call **1930**."
+    )
+
+
+def chat_with_assistant(message: str, history: list[dict[str, str]] | None = None) -> dict[str, Any]:
+    """Single/multi-turn cyber-safety chat using gemini-helium with PII redaction and fast timeout."""
+    clean_msg = redact_sensitive_numbers((message or "").strip()[:2000])
+    if not clean_msg:
+        return {"reply": "Ask me anything about online scams, links, QR codes, or account safety.", "ai_used": False, "model": "offline"}
+
+    if not is_gemini_configured():
+        return {"reply": _offline_assistant_reply(clean_msg), "ai_used": False, "model": "offline"}
+
+    # Build a compact, sanitized transcript (last 8 turns max)
+    convo_lines: list[str] = []
+    for item in (history or [])[-8:]:
+        role = "User" if item.get("role") == "user" else "Assistant"
+        txt = redact_sensitive_numbers(str(item.get("content", "")).strip()[:800])
+        if txt:
+            convo_lines.append(f"{role}: {txt}")
+    convo_lines.append(f"User: {clean_msg}")
+    prompt = "\n".join(convo_lines)
+
+    use_sdk = _has_genai_sdk()
+    try:
+        if use_sdk:
+            from google import genai
+
+            client = genai.Client(http_options={"timeout": 12_000})
+            interaction = client.interactions.create(
+                model="gemini-helium",
+                store=False,
+                system_instruction=ASSISTANT_SYSTEM_PROMPT,
+                input=prompt,
+            )
+            reply = (interaction.output_text or "").strip()
+        else:
+            inter_resp = _post_json(
+                "https://generativelanguage.googleapis.com/v1beta/interactions",
+                {
+                    "model": "gemini-helium",
+                    "store": False,
+                    "system_instruction": ASSISTANT_SYSTEM_PROMPT,
+                    "input": prompt,
+                },
+                extra_headers={"Api-Revision": "2026-05-20"},
+            )
+            reply = _extract_rest_interaction_text(inter_resp)
+
+        if reply:
+            return {"reply": reply, "ai_used": True, "model": "gemini-helium"}
+    except Exception:
+        pass
+
+    return {"reply": _offline_assistant_reply(clean_msg), "ai_used": False, "model": "offline"}

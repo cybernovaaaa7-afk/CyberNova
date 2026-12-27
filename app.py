@@ -40,7 +40,7 @@ from analyzer import (
     extract_urls,
     normalize_url_key,
 )
-from gemini_service import enhance_with_gemini, get_gemini_status
+from gemini_service import chat_with_assistant, enhance_with_gemini, get_gemini_status
 
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = BASE_DIR / "cyber_nova.db"
@@ -179,6 +179,7 @@ def init_db() -> None:
             """
             CREATE TABLE IF NOT EXISTS scans (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER,
                 scan_type TEXT NOT NULL,
                 target_preview TEXT NOT NULL,
                 risk_level TEXT NOT NULL,
@@ -190,6 +191,10 @@ def init_db() -> None:
             )
             """
         )
+        # Safe migration for existing databases created before per-account history
+        scan_cols = {r[1] for r in conn.execute("PRAGMA table_info(scans)").fetchall()}
+        if "user_id" not in scan_cols:
+            conn.execute("ALTER TABLE scans ADD COLUMN user_id INTEGER")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS scam_db (
@@ -272,15 +277,22 @@ def lookup_scam_db(raw_input: str) -> dict[str, Any] | None:
     return None
 
 
-def save_scan(scan_type: str, target_preview: str, result: dict[str, Any], ai_info: dict[str, Any]) -> int:
+def save_scan(
+    scan_type: str,
+    target_preview: str,
+    result: dict[str, Any],
+    ai_info: dict[str, Any],
+    user_id: int | None = None,
+) -> int:
     with get_db() as conn:
         cur = conn.execute(
             """
             INSERT INTO scans
-            (scan_type, target_preview, risk_level, score, summary, analysis_mode, details_json, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            (user_id, scan_type, target_preview, risk_level, score, summary, analysis_mode, details_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
+                user_id,
                 scan_type,
                 (target_preview or "")[:180],
                 result["risk_level"],
@@ -591,6 +603,7 @@ def api_auth_delete_me():
     if not user:
         return jsonify({"error": "Not signed in."}), 401
     with get_db() as conn:
+        conn.execute("DELETE FROM scans WHERE user_id = ?", (user["id"],))
         conn.execute("DELETE FROM sessions WHERE user_id = ?", (user["id"],))
         conn.execute("DELETE FROM users WHERE id = ?", (user["id"],))
         conn.commit()
@@ -617,11 +630,19 @@ def serve_download(filename: str):
 
 @app.route("/api/health", methods=["GET"])
 def api_health():
+    user = _current_user()
     with get_db() as conn:
-        scan_count = conn.execute("SELECT COUNT(*) FROM scans").fetchone()[0]
-        high_risk_count = conn.execute(
-            "SELECT COUNT(*) FROM scans WHERE risk_level = 'High Risk'"
-        ).fetchone()[0]
+        if user:
+            scan_count = conn.execute(
+                "SELECT COUNT(*) FROM scans WHERE user_id = ?", (user["id"],)
+            ).fetchone()[0]
+            high_risk_count = conn.execute(
+                "SELECT COUNT(*) FROM scans WHERE user_id = ? AND risk_level = 'High Risk'",
+                (user["id"],),
+            ).fetchone()[0]
+        else:
+            scan_count = 0
+            high_risk_count = 0
         scam_count = conn.execute("SELECT COUNT(*) FROM scam_db").fetchone()[0]
     return jsonify(
         {
@@ -633,6 +654,7 @@ def api_health():
                 "total_scans": scan_count,
                 "high_risk_scans": high_risk_count,
                 "scam_db_entries": scam_count,
+                "scoped_to_user": bool(user),
             },
         }
     )
@@ -692,8 +714,9 @@ def api_analyze():
             "note": "AI check turned off for this scan (local rules only).",
         }
 
-    # Step 4: Save to SQLite history
-    scan_id = save_scan(scan_type, raw_content, result, ai_info)
+    # Step 4: Save to SQLite history scoped to the signed-in account
+    user = _current_user()
+    scan_id = save_scan(scan_type, raw_content, result, ai_info, user_id=user["id"] if user else None)
 
     return jsonify(
         {
@@ -748,7 +771,14 @@ def api_analyze_apk():
     else:
         ai_info = {"ai_used": False, "mode": "rules_only", "note": "Local static APK inspection only."}
 
-    scan_id = save_scan("apk", f"{filename} ({result['extracted'].get('size_kb', 0)} KB)", result, ai_info)
+    user = _current_user()
+    scan_id = save_scan(
+        "apk",
+        f"{filename} ({result['extracted'].get('size_kb', 0)} KB)",
+        result,
+        ai_info,
+        user_id=user["id"] if user else None,
+    )
 
     return jsonify(
         {
@@ -764,28 +794,48 @@ def api_analyze_apk():
 
 @app.route("/api/history", methods=["GET"])
 def api_history():
+    user = _current_user()
+    if not user:
+        return jsonify({"error": "Sign in required to view your scan history.", "items": []}), 401
     limit = min(int(request.args.get("limit", 50)), 200)
     with get_db() as conn:
         rows = conn.execute(
             """
             SELECT id, scan_type, target_preview, risk_level, score, summary, analysis_mode, created_at
             FROM scans
+            WHERE user_id = ?
             ORDER BY id DESC
             LIMIT ?
             """,
-            (limit,),
+            (user["id"], limit),
         ).fetchall()
     return jsonify({"items": [dict(r) for r in rows]})
 
 
 @app.route("/api/history", methods=["DELETE"])
 def api_clear_history():
-    if not _current_user():
+    user = _current_user()
+    if not user:
         return jsonify({"error": "Sign in required to clear scan history."}), 401
     with get_db() as conn:
-        conn.execute("DELETE FROM scans")
+        conn.execute("DELETE FROM scans WHERE user_id = ?", (user["id"],))
         conn.commit()
     return jsonify({"status": "cleared"})
+
+
+@app.route("/api/assistant/chat", methods=["POST"])
+def api_assistant_chat():
+    if not _check_rate_limit("assistant_chat", limit=25, window_sec=60):
+        return _rate_limited_response()
+    payload = request.get_json(silent=True) or {}
+    message = str(payload.get("message", "")).strip()
+    history = payload.get("history") if isinstance(payload.get("history"), list) else []
+    if not message:
+        return jsonify({"error": "Please type a question for the AI assistant."}), 400
+    if len(message) > 2000:
+        return jsonify({"error": "Message is too long (max 2,000 characters)."}), 400
+    resp = chat_with_assistant(message, history=history)
+    return jsonify(resp)
 
 
 @app.route("/api/scam-db", methods=["GET"])

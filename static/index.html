@@ -168,6 +168,10 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 2 3 7v10l9 5 9-5V7z"/><path d="m3 7 9 5 9-5M12 22V12"/></svg>
           APK Shield
         </button>
+        <button class="nav-btn" data-tab="assistant">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
+          AI Assistant
+        </button>
 
         <div class="nav-label">Safety</div>
         <button class="nav-btn" data-tab="scamdb">
@@ -269,6 +273,10 @@
               <button type="button" class="quick-pill" data-open-scan="apk">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M12 2 3 7v10l9 5 9-5V7z"/><path d="m3 7 9 5 9-5M12 22V12"/></svg>
                 APK Shield
+              </button>
+              <button type="button" class="quick-pill" data-jump="assistant">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
+                AI Assistant
               </button>
             </div>
           </div>
@@ -390,13 +398,6 @@
                 <textarea id="qrInput" rows="2" placeholder="upi://pay?pa=... or https://..."></textarea>
               </div>
 
-              <div class="samples">
-                <span>Try:</span>
-                <button type="button" class="chip" data-sample="qr-scam">Fake UPI Refund</button>
-                <button type="button" class="chip" data-sample="qr-link">Shortened Link</button>
-                <button type="button" class="chip" data-sample="qr-safe">cybercrime.gov.in</button>
-              </div>
-
               <div class="row">
                 <button type="button" class="btn btn-primary" id="qrAnalyzeBtn">Analyze QR</button>
                 <button type="button" class="btn btn-ghost" data-clear="qrInput">Clear</button>
@@ -410,13 +411,6 @@
                 <label for="urlInput">URL or website address</label>
                 <input type="text" id="urlInput" placeholder="https://example.com" />
               </div>
-              <div class="samples">
-                <span>Try:</span>
-                <button type="button" class="chip" data-sample="url-phish">Fake Bank KYC</button>
-                <button type="button" class="chip" data-sample="url-short">Wedding Link</button>
-                <button type="button" class="chip" data-sample="url-ip">Raw IP URL</button>
-                <button type="button" class="chip" data-sample="url-safe">cybercrime.gov.in</button>
-              </div>
               <div class="row">
                 <button type="button" class="btn btn-primary" id="urlAnalyzeBtn">Check Link</button>
                 <button type="button" class="btn btn-ghost" data-clear="urlInput">Clear</button>
@@ -429,13 +423,6 @@
               <div class="field">
                 <label for="msgInput">Message text</label>
                 <textarea id="msgInput" rows="4" placeholder="Paste the full message here..."></textarea>
-              </div>
-              <div class="samples">
-                <span>Try:</span>
-                <button type="button" class="chip" data-sample="msg-wedding">Wedding APK</button>
-                <button type="button" class="chip" data-sample="msg-kyc">KYC Block SMS</button>
-                <button type="button" class="chip" data-sample="msg-job">Job Lure</button>
-                <button type="button" class="chip" data-sample="msg-safe">Normal Text</button>
               </div>
               <div class="row">
                 <button type="button" class="btn btn-primary" id="msgAnalyzeBtn">Analyze Message</button>
@@ -460,6 +447,27 @@
           </div>
 
           <div id="scanResult"></div>
+        </section>
+
+        <!-- AI ASSISTANT -->
+        <section class="panel" id="tab-assistant">
+          <div class="card chat-shell">
+            <div class="card-head">
+              <div>
+                <h2>AI Safety Assistant</h2>
+                <p class="card-sub" style="margin:4px 0 0">Ask about suspicious links, QR codes, OTP scams, fake APKs, or recovery steps.</p>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" id="chatClearBtn">Clear chat</button>
+            </div>
+
+            <div class="chat-feed" id="chatFeed" aria-live="polite"></div>
+
+            <form class="chat-composer" id="chatForm">
+              <input type="text" id="chatInput" placeholder="Ask CYBER NOVA AI anything about online safety..." autocomplete="off" maxlength="2000" />
+              <button type="submit" class="btn btn-primary" id="chatSendBtn">Send</button>
+            </form>
+            <div class="chat-privacy">OTPs, phone numbers, emails, PAN, and card digits are masked before calling AI.</div>
+          </div>
         </section>
 
         <!-- SCAM DB -->
