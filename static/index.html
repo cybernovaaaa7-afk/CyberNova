@@ -1,0 +1,661 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="auto">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f5f5f2" />
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#09090b" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="CYBER NOVA" />
+  <meta name="description" content="CYBER NOVA helps you check suspicious links, fake QR codes, scam messages, and Android APK files with clear risk ratings and India Helpline 1930 guidance." />
+  <meta name="robots" content="index, follow" />
+  <meta property="og:title" content="CYBER NOVA — Check Suspicious Links, QR Codes & Messages" />
+  <meta property="og:description" content="Inspect suspicious URLs, UPI QR codes, scam messages, and APK metadata before you act." />
+  <meta property="og:type" content="website" />
+  <meta property="og:image" content="icon-512.png" />
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:title" content="CYBER NOVA" />
+  <meta name="twitter:description" content="Check suspicious links, QR codes, scam messages, and Android APKs." />
+  <title>CYBER NOVA — Cyber Threat Checker for Links, QR Codes &amp; Messages</title>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    "name": "CYBER NOVA",
+    "applicationCategory": "SecurityApplication",
+    "operatingSystem": "Web, Android, iOS",
+    "description": "Check suspicious links, fake QR codes, scam messages, and Android APK metadata with plain-language risk explanations and India Helpline 1930 guidance."
+  }
+  </script>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="icon.svg" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Splash Screen -->
+  <div class="splash" id="splashScreen" aria-hidden="true">
+    <div class="splash-mark">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+        <path class="s-shield" d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+        <path class="s-check" d="m9 12 2 2 4-4"/>
+      </svg>
+    </div>
+    <div class="splash-word">CYBER NOVA</div>
+    <div class="splash-line"><div class="splash-fill"></div></div>
+  </div>
+
+  <!-- Auth Gate (Google + Email only) -->
+  <div class="auth-gate" id="authGate" role="dialog" aria-modal="true" aria-labelledby="authHeading">
+    <div class="auth-card">
+      <div class="auth-head">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            <path d="m9 12 2 2 4-4"/>
+          </svg>
+        </div>
+        <h2 id="authHeading">Welcome to CYBER NOVA</h2>
+        <p>Sign in or create your account to check links and QR codes.</p>
+      </div>
+
+      <button type="button" class="google-btn" id="googleSignInBtn">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.7-2.4 3.5v3h3.9c2.2-2.1 3.5-5.1 3.5-8.7z"/>
+          <path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-2.9l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.1 0-5.8-2.1-6.7-5H1.3v3.1C3.3 21.3 7.3 24 12 24z"/>
+          <path fill="#FBBC05" d="M5.3 14.3c-.3-.7-.4-1.5-.4-2.3s.1-1.6.4-2.3V6.6H1.3C.5 8.2 0 10 0 12s.5 3.8 1.3 5.4l4-3.1z"/>
+          <path fill="#EA4335" d="M12 4.7c1.8 0 3.3.6 4.6 1.8l3.4-3.4C18 1.2 15.2 0 12 0 7.3 0 3.3 2.7 1.3 6.6l4 3.1c.9-2.9 3.6-5 6.7-5z"/>
+        </svg>
+        Continue with Google
+      </button>
+
+      <div class="notice-box" id="oauthNotice" role="status"></div>
+
+      <div class="divider">or</div>
+
+      <div class="auth-tabs" role="tablist">
+        <button class="auth-tab active" data-auth-mode="login" type="button">Sign In</button>
+        <button class="auth-tab" data-auth-mode="register" type="button">Create Account</button>
+      </div>
+
+      <div class="auth-err" id="authError" role="alert"></div>
+
+      <form class="auth-form active" id="loginForm" novalidate>
+        <div class="field" style="margin:0">
+          <label for="loginEmail">Email</label>
+          <input type="email" id="loginEmail" autocomplete="email" placeholder="you@example.com" required />
+        </div>
+        <div class="field" style="margin:0">
+          <label for="loginPassword">Password</label>
+          <div class="pw-wrap">
+            <input type="password" id="loginPassword" autocomplete="current-password" placeholder="Enter your password" required />
+            <button type="button" class="pw-btn" data-pw-for="loginPassword">Show</button>
+          </div>
+        </div>
+        <button type="submit" class="btn btn-primary" style="width:100%;margin-top:4px" id="loginSubmitBtn">Sign In</button>
+      </form>
+
+      <form class="auth-form" id="registerForm" novalidate>
+        <div class="field" style="margin:0">
+          <label for="regName">Full Name</label>
+          <input type="text" id="regName" autocomplete="name" placeholder="Your name" required />
+        </div>
+        <div class="field" style="margin:0">
+          <label for="regEmail">Email</label>
+          <input type="email" id="regEmail" autocomplete="email" placeholder="you@example.com" required />
+        </div>
+        <div class="field" style="margin:0">
+          <label for="regPassword">Password</label>
+          <div class="pw-wrap">
+            <input type="password" id="regPassword" autocomplete="new-password" placeholder="At least 6 characters" required />
+            <button type="button" class="pw-btn" data-pw-for="regPassword">Show</button>
+          </div>
+        </div>
+        <button type="submit" class="btn btn-primary" style="width:100%;margin-top:4px" id="regSubmitBtn">Create Account</button>
+      </form>
+
+      <div class="auth-foot">
+        <span id="authModeHint">Ready to sign in</span>
+        <div class="theme-seg" style="width:132px">
+          <button type="button" class="active" data-theme-set="auto">Auto</button>
+          <button type="button" data-theme-set="light">Light</button>
+          <button type="button" data-theme-set="dark">Dark</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="backdrop" id="backdrop"></div>
+
+  <div class="shell">
+    <!-- Sidebar -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            <path d="m9 12 2 2 4-4"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-name">CYBER NOVA</div>
+          <div class="brand-tag">Digital Safety</div>
+        </div>
+      </div>
+
+      <nav class="nav" aria-label="Main navigation">
+        <button class="nav-btn active" data-tab="dashboard">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg>
+          Home
+        </button>
+
+        <div class="nav-label">Scan Tools</div>
+        <button class="nav-btn" data-open-scan="qr">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zm4 4h3v3h-3z"/></svg>
+          QR Code Scanner
+        </button>
+        <button class="nav-btn" data-open-scan="url">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
+          Link &amp; Website
+        </button>
+        <button class="nav-btn" data-open-scan="message">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          AI Message Scam
+        </button>
+        <button class="nav-btn" data-open-scan="apk">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 2 3 7v10l9 5 9-5V7z"/><path d="m3 7 9 5 9-5M12 22V12"/></svg>
+          APK Shield
+        </button>
+
+        <div class="nav-label">Safety</div>
+        <button class="nav-btn" data-tab="scamdb">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>
+          Scam DB
+        </button>
+        <button class="nav-btn" data-tab="history">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>
+          History
+        </button>
+        <button class="nav-btn" data-tab="emergency">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.4 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg>
+          Helpline 1930
+        </button>
+
+        <div class="nav-label">App</div>
+        <button class="nav-btn" data-tab="download">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Download
+        </button>
+        <button class="nav-btn" data-tab="about">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+          About
+        </button>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div class="user-card" id="userCard" style="display:none">
+          <div class="user-info">
+            <div class="user-name" id="userName">User</div>
+            <div class="user-email" id="userEmail">user@example.com</div>
+          </div>
+          <button type="button" class="icon-action" id="signOutBtn" title="Sign out" aria-label="Sign out">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          </button>
+        </div>
+
+        <div class="theme-seg" role="group" aria-label="Theme">
+          <button type="button" class="active" data-theme-set="auto">Auto</button>
+          <button type="button" data-theme-set="light">Light</button>
+          <button type="button" data-theme-set="dark">Dark</button>
+        </div>
+
+        <div class="status-line">
+          <span class="status-dot" id="statusDot"></span>
+          <span id="statusText">Checking...</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main -->
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-title-wrap">
+          <div class="mobile-brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+              <path d="m9 12 2 2 4-4"/>
+            </svg>
+          </div>
+          <h1 id="pageTitle">Home</h1>
+        </div>
+        <a class="helpline-pill" href="tel:1930">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.4 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg>
+          1930
+        </a>
+      </header>
+
+      <div class="page">
+        <!-- HOME (Clean Dashboard + Helpline) -->
+        <section class="panel active" id="tab-dashboard">
+          <div class="hero-greeting">
+            <h2 id="greetingTitle">Welcome back</h2>
+            <p>Check any link, QR code, message, or APK before you act.</p>
+          </div>
+
+          <div class="hero-scan-card">
+            <form class="hero-scan-row" id="quickScanForm">
+              <input type="text" class="hero-input" id="quickScanInput" placeholder="Paste a link, UPI QR code, or suspicious message..." />
+              <button type="submit" class="btn btn-primary" id="quickScanBtn">Check</button>
+              <button type="button" class="btn btn-ghost" id="heroCameraBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><rect x="7" y="7" width="10" height="10" rx="1"/></svg>
+                Scan QR
+              </button>
+            </form>
+            <div class="hero-shortcuts">
+              <button type="button" class="quick-pill" data-open-scan="qr">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zm4 4h3v3h-3zm0-4h3"/></svg>
+                QR / Camera
+              </button>
+              <button type="button" class="quick-pill" data-open-scan="url">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
+                Link / Site
+              </button>
+              <button type="button" class="quick-pill" data-open-scan="message">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                Message
+              </button>
+              <button type="button" class="quick-pill" data-open-scan="apk">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M12 2 3 7v10l9 5 9-5V7z"/><path d="m3 7 9 5 9-5M12 22V12"/></svg>
+                APK Shield
+              </button>
+            </div>
+          </div>
+
+          <div class="tools-grid">
+            <button type="button" class="tool-tile" data-open-scan="qr">
+              <div class="tile-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zm4 4h3v3h-3z"/></svg>
+              </div>
+              <h3>QR Code Scanner</h3>
+              <p>Scan live with camera, upload a QR screenshot, or paste a UPI/link code.</p>
+            </button>
+            <button type="button" class="tool-tile" data-open-scan="url">
+              <div class="tile-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
+              </div>
+              <h3>Link &amp; Website Checker</h3>
+              <p>Detect shortened URLs, redirects, lookalike domains, and fake bank sites.</p>
+            </button>
+            <button type="button" class="tool-tile" data-open-scan="message">
+              <div class="tile-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+              </div>
+              <h3>AI Message Scam Detector</h3>
+              <p>Spot urgency, OTP/PIN traps, fake KYC threats, and suspicious forwards.</p>
+            </button>
+            <button type="button" class="tool-tile" data-open-scan="apk">
+              <div class="tile-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 2 3 7v10l9 5 9-5V7z"/><path d="m3 7 9 5 9-5M12 22V12"/></svg>
+              </div>
+              <h3>APK Shield (Static)</h3>
+              <p>Inspect Android APK metadata &amp; risky permissions safely without executing.</p>
+            </button>
+          </div>
+
+          <div class="metrics-strip">
+            <div class="metric-cell">
+              <span class="metric-label">Total Checks</span>
+              <span class="metric-num" id="statTotal">0</span>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-label">High Risk</span>
+              <span class="metric-num" id="statHigh">0</span>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-label">Protection Mode</span>
+              <span class="metric-num small" id="statMode">Local Rules</span>
+            </div>
+          </div>
+
+          <div class="helpline-card">
+            <div>
+              <h3>National Cyber Crime Helpline · 1930</h3>
+              <p>Already clicked a suspicious link, shared an OTP, or paid a scammer? Act immediately.</p>
+            </div>
+            <div class="helpline-card-actions">
+              <a class="btn btn-danger btn-sm" href="tel:1930">Call 1930</a>
+              <button type="button" class="btn btn-ghost btn-sm" data-jump="emergency">Recovery Steps</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- UNIFIED SCANNER HUB -->
+        <section class="panel" id="tab-scanner">
+          <div class="scanner-card">
+            <div class="mode-tabs" role="tablist">
+              <button type="button" class="mode-tab active" data-scan-mode="qr">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zm4 4h3v3h-3z"/></svg>
+                QR / Camera
+              </button>
+              <button type="button" class="mode-tab" data-scan-mode="url">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
+                Link / Site
+              </button>
+              <button type="button" class="mode-tab" data-scan-mode="message">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                AI Message
+              </button>
+              <button type="button" class="mode-tab" data-scan-mode="apk">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M12 2 3 7v10l9 5 9-5V7z"/><path d="m3 7 9 5 9-5M12 22V12"/></svg>
+                APK File
+              </button>
+            </div>
+
+            <!-- QR / Camera Pane -->
+            <div class="scan-pane active" id="pane-qr">
+              <p class="pane-desc">Point your camera at any QR code to analyze it instantly, upload a screenshot, or paste the decoded link below.</p>
+
+              <div class="row" style="margin-bottom:14px">
+                <button type="button" class="btn btn-primary" id="qrCamStartBtn">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                  Scan with Camera
+                </button>
+                <button type="button" class="btn btn-ghost" id="qrUploadBtn">Upload Image</button>
+              </div>
+
+              <div class="camera-wrap" id="qrCamWrap">
+                <video id="qrVideo" class="camera-video" playsinline muted></video>
+                <canvas id="qrCanvas" hidden></canvas>
+                <div class="reticle"><div class="reticle-box"><div class="reticle-beam"></div></div></div>
+                <div class="camera-hud">
+                  <span class="cam-pill" id="qrCamStatus">Point at a QR code</span>
+                  <div class="row" style="gap:6px">
+                    <button type="button" class="cam-btn" id="qrTorchBtn" style="display:none">Flash</button>
+                    <button type="button" class="cam-btn" id="qrCamStopBtn">Close</button>
+                  </div>
+                </div>
+              </div>
+
+              <label class="dropzone" id="qrDrop">
+                <input type="file" id="qrFileInput" accept="image/*" hidden />
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+                <strong>Drop QR image or click to upload</strong>
+                <span id="qrDecodeStatus">PNG, JPG, WebP · Decoded offline</span>
+              </label>
+
+              <div class="field">
+                <label for="qrInput">Paste QR code, barcode, or UPI link</label>
+                <textarea id="qrInput" rows="2" placeholder="upi://pay?pa=... or https://..."></textarea>
+              </div>
+
+              <div class="samples">
+                <span>Try:</span>
+                <button type="button" class="chip" data-sample="qr-scam">Fake UPI Refund</button>
+                <button type="button" class="chip" data-sample="qr-link">Shortened Link</button>
+                <button type="button" class="chip" data-sample="qr-safe">cybercrime.gov.in</button>
+              </div>
+
+              <div class="row">
+                <button type="button" class="btn btn-primary" id="qrAnalyzeBtn">Analyze QR</button>
+                <button type="button" class="btn btn-ghost" data-clear="qrInput">Clear</button>
+              </div>
+            </div>
+
+            <!-- URL / Website Pane -->
+            <div class="scan-pane" id="pane-url">
+              <p class="pane-desc">Inspect links from WhatsApp, SMS, or email for shorteners, redirects, lookalike domains, and reported scam matches.</p>
+              <div class="field">
+                <label for="urlInput">URL or website address</label>
+                <input type="text" id="urlInput" placeholder="https://example.com" />
+              </div>
+              <div class="samples">
+                <span>Try:</span>
+                <button type="button" class="chip" data-sample="url-phish">Fake Bank KYC</button>
+                <button type="button" class="chip" data-sample="url-short">Wedding Link</button>
+                <button type="button" class="chip" data-sample="url-ip">Raw IP URL</button>
+                <button type="button" class="chip" data-sample="url-safe">cybercrime.gov.in</button>
+              </div>
+              <div class="row">
+                <button type="button" class="btn btn-primary" id="urlAnalyzeBtn">Check Link</button>
+                <button type="button" class="btn btn-ghost" data-clear="urlInput">Clear</button>
+              </div>
+            </div>
+
+            <!-- Message Pane -->
+            <div class="scan-pane" id="pane-message">
+              <p class="pane-desc">Paste suspicious WhatsApp, SMS, or email text to flag urgency, OTP traps, fake KYC threats, and embedded links.</p>
+              <div class="field">
+                <label for="msgInput">Message text</label>
+                <textarea id="msgInput" rows="4" placeholder="Paste the full message here..."></textarea>
+              </div>
+              <div class="samples">
+                <span>Try:</span>
+                <button type="button" class="chip" data-sample="msg-wedding">Wedding APK</button>
+                <button type="button" class="chip" data-sample="msg-kyc">KYC Block SMS</button>
+                <button type="button" class="chip" data-sample="msg-job">Job Lure</button>
+                <button type="button" class="chip" data-sample="msg-safe">Normal Text</button>
+              </div>
+              <div class="row">
+                <button type="button" class="btn btn-primary" id="msgAnalyzeBtn">Analyze Message</button>
+                <button type="button" class="btn btn-ghost" data-clear="msgInput">Clear</button>
+              </div>
+            </div>
+
+            <!-- APK Pane -->
+            <div class="scan-pane" id="pane-apk">
+              <p class="pane-desc">Strictly static inspection of Android <code>.apk</code> structure and risky permissions — files are never executed.</p>
+              <label class="dropzone" id="apkDrop">
+                <input type="file" id="apkFileInput" accept=".apk,.zip" hidden />
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 2 3 7v10l9 5 9-5V7z"/><path d="m3 7 9 5 9-5M12 22V12"/></svg>
+                <strong id="apkName">Drop .apk file or click to select</strong>
+                <span>Max 20 MB · In-memory static check</span>
+              </label>
+              <div class="row">
+                <button type="button" class="btn btn-primary" id="apkAnalyzeBtn" disabled>Inspect APK</button>
+                <button type="button" class="btn btn-ghost" id="apkClearBtn">Clear</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="scanResult"></div>
+        </section>
+
+        <!-- SCAM DB -->
+        <section class="panel" id="tab-scamdb">
+          <div class="card">
+            <div class="card-head">
+              <h2>Scam Database</h2>
+              <span class="tag" id="dbCountTag">0 entries</span>
+            </div>
+            <p class="card-sub">Reported suspicious links, domains, and QR destinations flagged immediately during future scans.</p>
+
+            <form id="dbForm" class="db-form">
+              <input type="text" id="dbIndicator" placeholder="Suspicious URL or domain" required />
+              <select id="dbCategory">
+                <option value="url">URL</option>
+                <option value="qr">QR</option>
+                <option value="message">Message</option>
+                <option value="apk">APK</option>
+              </select>
+              <select id="dbRisk">
+                <option value="High Risk">High Risk</option>
+                <option value="Suspicious">Suspicious</option>
+              </select>
+              <input type="text" id="dbReason" placeholder="Short reason" />
+              <button type="submit" class="btn btn-primary">Report</button>
+            </form>
+
+            <div class="field" style="margin-bottom:14px">
+              <input type="text" id="dbSearch" placeholder="Search reported items..." />
+            </div>
+
+            <div class="table-scroll">
+              <table class="table">
+                <thead><tr><th>Indicator</th><th>Type</th><th>Risk</th><th>Reason</th><th>Reports</th><th></th></tr></thead>
+                <tbody id="dbBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- HISTORY -->
+        <section class="panel" id="tab-history">
+          <div class="card">
+            <div class="card-head">
+              <h2>Scan History</h2>
+              <button type="button" class="btn btn-ghost btn-sm" id="clearHistoryBtn">Clear</button>
+            </div>
+            <div class="table-scroll">
+              <table class="table">
+                <thead><tr><th>Time</th><th>Type</th><th>Item</th><th>Risk</th><th>Score</th></tr></thead>
+                <tbody id="historyBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- HELPLINE 1930 -->
+        <section class="panel" id="tab-emergency">
+          <div class="card">
+            <div class="card-head">
+              <h2>Emergency Fraud Assistance</h2>
+              <span class="tag">India</span>
+            </div>
+            <p class="card-sub">If you lost money, shared an OTP, or installed an unknown APK, act immediately.</p>
+            <div class="row">
+              <a class="btn btn-danger" href="tel:1930">Call Helpline 1930</a>
+              <a class="btn btn-primary" href="https://cybercrime.gov.in" target="_blank" rel="noopener noreferrer">cybercrime.gov.in</a>
+              <button type="button" class="btn btn-ghost" id="copy1930Btn">Copy 1930</button>
+            </div>
+          </div>
+
+          <div class="two-col">
+            <div class="card">
+              <h3>Shared OTP / Paid Money</h3>
+              <ol class="clean-list" style="margin-top:12px">
+                <li>Call <strong>1930</strong> immediately to freeze unauthorized transfers.</li>
+                <li>Block your card, UPI ID, or net banking in your bank app.</li>
+                <li>Reset passwords from a separate, clean device.</li>
+                <li>Save chat screenshots, URLs, and UTR transaction numbers.</li>
+                <li>File a complaint at <a href="https://cybercrime.gov.in" target="_blank" rel="noopener noreferrer">cybercrime.gov.in</a>.</li>
+              </ol>
+            </div>
+            <div class="card">
+              <h3>Installed a Risky APK</h3>
+              <ol class="clean-list" style="margin-top:12px">
+                <li>Enable <strong>Airplane Mode</strong> immediately to stop remote access.</li>
+                <li>Turn off unfamiliar Accessibility / Device Admin entries in Settings.</li>
+                <li>Uninstall the suspicious app from Settings → Apps.</li>
+                <li>Avoid banking or UPI apps until the device is verified clean.</li>
+                <li>Warn contacts if messages were sent from your WhatsApp.</li>
+              </ol>
+            </div>
+          </div>
+        </section>
+
+        <!-- DOWNLOAD -->
+        <section class="panel" id="tab-download">
+          <div class="two-col">
+            <div class="card">
+              <div class="card-head">
+                <h2>Android App (.apk)</h2>
+                <span class="tag" id="apkStatusTag">Ready</span>
+              </div>
+              <p class="card-sub">Install CYBER NOVA directly on Android with offline QR camera scanning and auto Light/Dark mode.</p>
+              <div class="row">
+                <a class="btn btn-primary" id="apkDlBtn" href="/downloads/cyber-nova.apk" style="display:none" download>Download APK</a>
+                <button type="button" class="btn btn-ghost" id="copyStudioCmd">Copy Build Command</button>
+              </div>
+              <pre class="code-pre">cd mobile &amp;&amp; npm.cmd run open:android</pre>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <h2>iPhone &amp; Browser App</h2>
+                <span class="tag">PWA</span>
+              </div>
+              <p class="card-sub">Add CYBER NOVA to your home screen straight from Safari or Chrome.</p>
+              <div class="row" style="margin-bottom:10px">
+                <button type="button" class="btn btn-primary" id="installPwaBtn" style="display:none">Install App</button>
+              </div>
+              <ol class="clean-list">
+                <li><strong>iPhone (Safari):</strong> Share → <strong>Add to Home Screen</strong>.</li>
+                <li><strong>Android (Chrome):</strong> Menu ⋮ → <strong>Install app</strong>.</li>
+              </ol>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>Server Connection</h2>
+              <span class="tag">Optional</span>
+            </div>
+            <p class="card-sub">Connect a hosted backend URL to sync accounts, Google Sign-In, the shared Scam DB, and optional AI checks across devices.</p>
+            <div class="api-row">
+              <input type="url" id="apiBaseInput" placeholder="https://your-server.onrender.com" />
+              <button type="button" class="btn btn-primary" id="saveApiBtn">Save</button>
+              <button type="button" class="btn btn-ghost" id="resetApiBtn">Default</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- ABOUT (Legal Notices Only) -->
+        <section class="panel" id="tab-about">
+          <div class="card">
+            <div class="card-head">
+              <h2>Legal Notices</h2>
+            </div>
+            <ul class="clean-list">
+              <li><strong>Disclaimer:</strong> CYBER NOVA is a decision-support tool intended solely to help users evaluate suspicious digital content. A "Safe" rating does not guarantee that a link, QR code, message, or file is harmless.</li>
+              <li><strong>Privacy Notice:</strong> Checks are strictly user-submitted. CYBER NOVA does not monitor background SMS, WhatsApp chats, or device activity. Camera access is used solely on-device to decode QR codes when requested.</li>
+              <li><strong>Static File Analysis:</strong> Uploaded APK files are inspected statically for metadata and permissions only and are never executed.</li>
+              <li><strong>AI Processing:</strong> When server AI analysis is enabled, sensitive OTP-like codes and 12–16 digit numeric sequences are redacted before transmission and server-side storage is disabled (<code>store=False</code>).</li>
+              <li><strong>Third-Party Notice:</strong> CYBER NOVA is not affiliated with any bank, government agency, antivirus vendor, or law enforcement body. Official cybercrime reports in India should be filed via Helpline <strong>1930</strong> or <a href="https://cybercrime.gov.in" target="_blank" rel="noopener noreferrer">cybercrime.gov.in</a>.</li>
+            </ul>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>Account &amp; Data</h2>
+            </div>
+            <p class="card-sub">Sign out or permanently delete your account and associated session data.</p>
+            <div class="row">
+              <button type="button" class="btn btn-ghost" id="aboutSignOutBtn">Sign Out</button>
+              <button type="button" class="btn btn-danger" id="deleteAccountBtn">Delete Account</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- Native Mobile Bottom Nav -->
+  <nav class="bottom-nav" aria-label="Mobile navigation">
+    <button type="button" class="bnav-btn active" data-tab="dashboard">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg>
+      Home
+    </button>
+    <button type="button" class="bnav-btn" data-tab="scanner">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/></svg>
+      Scan
+    </button>
+    <button type="button" class="bnav-btn" data-tab="history">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>
+      History
+    </button>
+    <button type="button" class="bnav-btn" data-tab="emergency">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.4 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg>
+      1930
+    </button>
+    <button type="button" class="bnav-btn" id="mobileMenuBtn">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
+      More
+    </button>
+  </nav>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="vendor/jsQR.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

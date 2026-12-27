@@ -1,0 +1,970 @@
+/* CYBER NOVA — Unified Frontend Controller */
+
+const TITLES = {
+  dashboard: "Home",
+  scanner: "Scanner",
+  scamdb: "Scam Database",
+  history: "History",
+  emergency: "Helpline 1930",
+  download: "Download",
+  about: "About",
+};
+
+const SAMPLES = {
+  "qr-scam": "upi://pay?pa=sbi-refund-helpdesk@okaxis&pn=Instant%20Cashback&am=8500&tn=Claim%20your%20prize%20refund%20enter%20PIN",
+  "qr-link": "https://bit.ly/wedding-invite-apk",
+  "qr-safe": "https://cybercrime.gov.in/",
+  "url-phish": "http://sbi-kyc-verify-now.top/account/update?redirect=https://evil.example",
+  "url-short": "https://bit.ly/wedding-offer",
+  "url-ip": "http://192.168.10.25/hdfc-login/verify.apk",
+  "url-safe": "https://cybercrime.gov.in/",
+  "msg-wedding": "Dear friend, you are invited to our wedding! Click here to view your wedding invitation card: https://wedding-invite-apk.xyz/card.apk",
+  "msg-kyc": "URGENT!!! Your SBI bank account KYC is suspended today. Share OTP immediately or visit http://sbi-kyc-verify-now.top to avoid permanent block!",
+  "msg-job": "Part-time job work from home! Earn ₹5000 daily income from Telegram task. Claim your bonus now — limited slots!",
+  "msg-safe": "Hey team, remember we have our meeting tomorrow at 10 AM in room C-304.",
+};
+
+const LS_HIST = "cyber_nova_history_v1";
+const LS_DB = "cyber_nova_scamdb_v1";
+const LS_THEME = "cyber_nova_theme_v1";
+const LS_API = "cyber_nova_api_base_v1";
+const LS_TOKEN = "cyber_nova_auth_token_v1";
+const LS_USER = "cyber_nova_auth_user_v1";
+const LS_USERS = "cyber_nova_local_users_v1";
+
+const SEED_DB = [
+  { id: 1, indicator: "wedding-invite-apk.xyz", category: "url", risk_level: "High Risk", reason: "Sample demo entry: Fake wedding-invite APK domain.", source: "Demo", reports_count: 1 },
+  { id: 2, indicator: "sbi-kyc-verify-now.top", category: "url", risk_level: "High Risk", reason: "Sample demo entry: Lookalike banking KYC phishing page.", source: "Demo", reports_count: 1 },
+  { id: 3, indicator: "upi-refund-claim.click", category: "qr", risk_level: "High Risk", reason: "Sample demo entry: Deceptive UPI refund QR link.", source: "Demo", reports_count: 1 },
+];
+
+const state = {
+  online: false,
+  aiReady: false,
+  user: null,
+  authMode: "local",
+  scanMode: "qr",
+  apkFile: null,
+  stream: null,
+  track: null,
+  raf: null,
+  torch: false,
+  pwaPrompt: null,
+};
+
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => Array.from(document.querySelectorAll(s));
+const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const slug = (l) => String(l || "Unknown").toLowerCase().replace(/\s+/g, "-");
+
+function toast(msg) {
+  const el = $("#toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.remove("show"), 2500);
+}
+
+function apiBase() {
+  return (localStorage.getItem(LS_API) || "").trim().replace(/\/+$/, "");
+}
+function apiUrl(path) {
+  const b = apiBase();
+  return b ? `${b}${path}` : path;
+}
+
+// ---------- Theme ----------
+function applyTheme(mode) {
+  const v = ["auto", "light", "dark"].includes(mode) ? mode : "auto";
+  document.documentElement.setAttribute("data-theme", v);
+  localStorage.setItem(LS_THEME, v);
+  $$("[data-theme-set]").forEach((b) => b.classList.toggle("active", b.dataset.themeSet === v));
+}
+
+// ---------- Navigation ----------
+function closeDrawer() {
+  $("#sidebar").classList.remove("open");
+  $("#backdrop").classList.remove("show");
+}
+
+function goTab(id) {
+  if (id !== "scanner") stopCamera();
+  $$(".nav-btn[data-open-scan]").forEach((b) => b.classList.remove("active"));
+  $$(".nav-btn[data-tab], .bnav-btn[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === id));
+  $$(".panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${id}`));
+  $("#pageTitle").textContent = TITLES[id] || "Home";
+  closeDrawer();
+  if (id === "dashboard") refreshHealth();
+  if (id === "scanner") setScanMode(state.scanMode);
+  if (id === "scamdb") loadDb();
+  if (id === "history") loadHistory();
+  if (id === "download") checkDownloads();
+}
+
+function setScanMode(mode) {
+  if (mode !== "qr") stopCamera();
+  state.scanMode = mode;
+  $$(".mode-tab").forEach((b) => b.classList.toggle("active", b.dataset.scanMode === mode));
+  $$(".scan-pane").forEach((p) => p.classList.toggle("active", p.id === `pane-${mode}`));
+  $$(".nav-btn[data-open-scan]").forEach((b) => b.classList.toggle("active", b.dataset.openScan === mode));
+  const scanTitles = { qr: "QR Code Scanner", url: "Link & Website Checker", message: "AI Message Scam Detector", apk: "APK Shield" };
+  if ($("#tab-scanner").classList.contains("active")) {
+    $("#pageTitle").textContent = scanTitles[mode] || "Scanner";
+  }
+}
+
+// ---------- Greeting & Auth ----------
+function greeting() {
+  const h = new Date().getHours();
+  if (h < 12) return "Good morning";
+  if (h < 17) return "Good afternoon";
+  return "Good evening";
+}
+function firstName(n) {
+  return String(n || "there").trim().split(/\s+/)[0] || "there";
+}
+
+function updateUserUI() {
+  const gate = $("#authGate");
+  const card = $("#userCard");
+  if (!state.user) {
+    card.style.display = "none";
+    gate.classList.add("open");
+    document.body.classList.add("auth-locked");
+    $("#authModeHint").textContent = state.online ? "Server account" : "On-device mode";
+    return;
+  }
+  gate.classList.remove("open");
+  document.body.classList.remove("auth-locked");
+  card.style.display = "flex";
+  $("#userName").textContent = state.user.full_name || "User";
+  $("#userEmail").textContent = state.user.email || "";
+  $("#greetingTitle").textContent = `${greeting()}, ${firstName(state.user.full_name)}`;
+}
+
+function showAuthErr(msg) {
+  const el = $("#authError");
+  el.textContent = msg || "";
+  el.classList.toggle("show", Boolean(msg));
+}
+
+function getLocalUsers() {
+  try { return JSON.parse(localStorage.getItem(LS_USERS) || "[]"); } catch { return []; }
+}
+function saveLocalUsers(list) {
+  localStorage.setItem(LS_USERS, JSON.stringify(list));
+}
+async function sha256(str) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str));
+  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function randHex(n = 12) {
+  const a = new Uint8Array(n);
+  crypto.getRandomValues(a);
+  return Array.from(a).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function restoreSession() {
+  const tok = localStorage.getItem(LS_TOKEN) || "";
+  if (state.online && tok && !tok.startsWith("local:")) {
+    try {
+      const r = await fetch(apiUrl("/api/auth/me"), { headers: { Authorization: `Bearer ${tok}` } });
+      if (r.ok) {
+        const d = await r.json();
+        state.user = d.user;
+        state.authMode = "server";
+        localStorage.setItem(LS_USER, JSON.stringify(d.user));
+        return updateUserUI();
+      }
+      localStorage.removeItem(LS_TOKEN);
+      localStorage.removeItem(LS_USER);
+    } catch (_) {}
+  }
+  if (tok.startsWith("local:")) {
+    try {
+      const u = JSON.parse(localStorage.getItem(LS_USER) || "null");
+      if (u?.email) {
+        state.user = u;
+        state.authMode = "local";
+        return updateUserUI();
+      }
+    } catch (_) {}
+  }
+  state.user = null;
+  updateUserUI();
+}
+
+// Real Google OAuth Popup Window (Google Identity Services Token Client)
+function loadGsi() {
+  return new Promise((resolve, reject) => {
+    if (window.google?.accounts?.oauth2) return resolve();
+    const s = document.createElement("script");
+    s.src = "https://accounts.google.com/gsi/client";
+    s.async = true;
+    s.defer = true;
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error("Could not reach Google Sign-In."));
+    document.head.appendChild(s);
+  });
+}
+
+async function handleGoogleClick() {
+  const notice = $("#oauthNotice");
+  notice.classList.remove("show");
+  showAuthErr("");
+
+  let info = null;
+  if (state.online) {
+    try {
+      const r = await fetch(apiUrl("/api/auth/providers"));
+      if (r.ok) info = await r.json();
+    } catch (_) {}
+  }
+
+  if (!info?.google || !info?.google_client_id) {
+    notice.innerHTML =
+      `Google Sign-In needs a <strong>Google OAuth Client ID</strong> (<code>GOOGLE_CLIENT_ID</code>) to open Google's account window. ` +
+      `<a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer">Get one free in Google Cloud ↗</a> ` +
+      `— or sign in with email below.`;
+    notice.classList.add("show");
+    return;
+  }
+
+  try {
+    await loadGsi();
+    // Opens the real Google account-picker popup window
+    const client = window.google.accounts.oauth2.initTokenClient({
+      client_id: info.google_client_id,
+      scope: "openid email profile",
+      prompt: "select_account",
+      callback: async (tokenResp) => {
+        if (!tokenResp?.access_token) {
+          showAuthErr("Google sign-in was cancelled.");
+          return;
+        }
+        try {
+          const r = await fetch(apiUrl("/api/auth/google/access-token"), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ access_token: tokenResp.access_token }),
+          });
+          const d = await r.json();
+          if (!r.ok) return showAuthErr(d.error || "Google verification failed.");
+          localStorage.setItem(LS_TOKEN, d.token);
+          localStorage.setItem(LS_USER, JSON.stringify(d.user));
+          state.user = d.user;
+          state.authMode = "server";
+          updateUserUI();
+          toast(`Welcome, ${firstName(d.user.full_name)}`);
+        } catch {
+          showAuthErr("Network error verifying Google sign-in.");
+        }
+      },
+    });
+    client.requestAccessToken();
+  } catch (err) {
+    notice.textContent = err.message || "Unable to open Google sign-in window.";
+    notice.classList.add("show");
+  }
+}
+
+async function handleLogin(e) {
+  e.preventDefault();
+  showAuthErr("");
+  const email = $("#loginEmail").value.trim().toLowerCase();
+  const password = $("#loginPassword").value;
+  if (!email || !password) return showAuthErr("Enter both email and password.");
+
+  const btn = $("#loginSubmitBtn");
+  btn.disabled = true;
+  try {
+    if (state.online) {
+      const r = await fetch(apiUrl("/api/auth/login"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+      const d = await r.json();
+      if (!r.ok) return showAuthErr(d.error || "Invalid email or password.");
+      localStorage.setItem(LS_TOKEN, d.token);
+      localStorage.setItem(LS_USER, JSON.stringify(d.user));
+      state.user = d.user;
+      state.authMode = "server";
+    } else {
+      const found = getLocalUsers().find((u) => u.email === email);
+      if (!found || (await sha256(`${found.salt}:${password}`)) !== found.pw_hash) {
+        return showAuthErr("Invalid email or password.");
+      }
+      const user = { id: found.id, full_name: found.full_name, email: found.email, created_at: found.created_at };
+      localStorage.setItem(LS_TOKEN, `local:${randHex(14)}`);
+      localStorage.setItem(LS_USER, JSON.stringify(user));
+      state.user = user;
+      state.authMode = "local";
+    }
+    e.target.reset();
+    updateUserUI();
+    toast(`Welcome back, ${firstName(state.user.full_name)}`);
+  } catch {
+    showAuthErr("Could not sign in. Please try again.");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function handleRegister(e) {
+  e.preventDefault();
+  showAuthErr("");
+  const full_name = $("#regName").value.trim();
+  const email = $("#regEmail").value.trim().toLowerCase();
+  const password = $("#regPassword").value;
+  if (full_name.length < 2) return showAuthErr("Enter your full name.");
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return showAuthErr("Enter a valid email address.");
+  if (password.length < 6) return showAuthErr("Password must be at least 6 characters.");
+
+  const btn = $("#regSubmitBtn");
+  btn.disabled = true;
+  try {
+    if (state.online) {
+      const r = await fetch(apiUrl("/api/auth/register"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ full_name, email, password }),
+      });
+      const d = await r.json();
+      if (!r.ok) return showAuthErr(d.error || "Could not create account.");
+      localStorage.setItem(LS_TOKEN, d.token);
+      localStorage.setItem(LS_USER, JSON.stringify(d.user));
+      state.user = d.user;
+      state.authMode = "server";
+    } else {
+      const users = getLocalUsers();
+      if (users.some((u) => u.email === email)) return showAuthErr("Email already registered. Please sign in.");
+      const salt = randHex(12);
+      const pw_hash = await sha256(`${salt}:${password}`);
+      const user = { id: Date.now(), full_name, email, created_at: new Date().toISOString() };
+      users.push({ ...user, salt, pw_hash });
+      saveLocalUsers(users);
+      localStorage.setItem(LS_TOKEN, `local:${randHex(14)}`);
+      localStorage.setItem(LS_USER, JSON.stringify(user));
+      state.user = user;
+      state.authMode = "local";
+    }
+    e.target.reset();
+    updateUserUI();
+    toast(`Welcome, ${firstName(state.user.full_name)}`);
+  } catch {
+    showAuthErr("Could not create account. Please try again.");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function handleSignOut() {
+  const tok = localStorage.getItem(LS_TOKEN) || "";
+  if (state.online && tok && !tok.startsWith("local:")) {
+    fetch(apiUrl("/api/auth/logout"), { method: "POST", headers: { Authorization: `Bearer ${tok}` } }).catch(() => {});
+  }
+  localStorage.removeItem(LS_TOKEN);
+  localStorage.removeItem(LS_USER);
+  state.user = null;
+  goTab("dashboard");
+  updateUserUI();
+  toast("Signed out");
+}
+
+async function handleDeleteAccount() {
+  if (!state.user || !confirm("Permanently delete your account? This cannot be undone.")) return;
+  const tok = localStorage.getItem(LS_TOKEN) || "";
+  if (state.authMode === "server" && state.online && tok && !tok.startsWith("local:")) {
+    await fetch(apiUrl("/api/auth/me"), { method: "DELETE", headers: { Authorization: `Bearer ${tok}` } }).catch(() => {});
+  } else {
+    saveLocalUsers(getLocalUsers().filter((u) => u.email !== state.user.email));
+  }
+  localStorage.removeItem(LS_TOKEN);
+  localStorage.removeItem(LS_USER);
+  state.user = null;
+  goTab("dashboard");
+  updateUserUI();
+  toast("Account deleted");
+}
+
+// ---------- Local Storage Fallback ----------
+function getDb() {
+  try {
+    const raw = localStorage.getItem(LS_DB);
+    if (raw) return JSON.parse(raw);
+  } catch (_) {}
+  localStorage.setItem(LS_DB, JSON.stringify(SEED_DB));
+  return [...SEED_DB];
+}
+function saveDb(list) { localStorage.setItem(LS_DB, JSON.stringify(list)); }
+function getHist() { try { return JSON.parse(localStorage.getItem(LS_HIST) || "[]"); } catch { return []; } }
+function addHist(item) {
+  const l = getHist();
+  l.unshift({ id: Date.now(), created_at: new Date().toISOString(), ...item });
+  localStorage.setItem(LS_HIST, JSON.stringify(l.slice(0, 100)));
+}
+
+// ---------- Local Rule Analyzer ----------
+function steps(level, type) {
+  if (level === "High Risk") {
+    const s = [
+      "Do not click, pay, share OTP/PIN, or install any APK.",
+      "Verify with the sender using a separate trusted call.",
+      "If funds or credentials were exposed, call 1930 and report at cybercrime.gov.in.",
+    ];
+    if (type === "apk") s.splice(1, 0, "If installed, enable Airplane Mode and uninstall the app immediately.");
+    return s;
+  }
+  if (level === "Suspicious") return [
+    "Pause and verify directly on the official website or app.",
+    "Never enter passwords, OTPs, or UPI PINs via forwarded links.",
+    "Report suspicious indicators to the Scam Database.",
+  ];
+  if (level === "Unknown") return [
+    "Too little evidence to classify reliably — treat cautiously.",
+    "Provide the full link, complete message, or QR payload.",
+  ];
+  return [
+    "No strong warning signs seen, though Safe does not guarantee harmless.",
+    "Verify the address bar and UPI payee name before approving.",
+  ];
+}
+
+function summarize(level, flags, type) {
+  if (level === "Unknown") return `Not enough information to assess this ${type}.`;
+  if (!flags.length) return `No obvious warning signs found in this ${type}. Still double-check before acting.`;
+  const top = flags.slice(0, 3).map((f) => f.title).join("; ");
+  if (level === "High Risk") return `Strong warning signs detected (${top}). Avoid interacting.`;
+  if (level === "Suspicious") return `Caution advised (${top}). Verify from an official source first.`;
+  return `Minor notes only (${top}).`;
+}
+
+function localUrl(raw, type = "url") {
+  const text = raw.trim();
+  if (text.length < 4) return { risk_level: "Unknown", score: 0, summary: "No valid URL provided.", flags: [], extracted: {}, next_steps: steps("Unknown", type) };
+  if (text.toLowerCase().startsWith("upi://")) return localQr(text);
+  let p;
+  try { p = new URL(text.includes("://") ? text : `https://${text}`); }
+  catch { return { risk_level: "Unknown", score: 0, summary: "Could not parse address.", flags: [], extracted: {}, next_steps: steps("Unknown", type) }; }
+  const host = p.hostname.toLowerCase().replace(/^www\./, "");
+  if (!host.includes(".") && host !== "localhost") return { risk_level: "Unknown", score: 0, summary: "Missing recognizable domain name.", flags: [], extracted: {}, next_steps: steps("Unknown", type) };
+
+  let score = 0;
+  const flags = [];
+  if (p.username || text.includes("@")) { score += 45; flags.push({ severity: "High", title: "Hidden '@' redirect", detail: `Real host: ${host}` }); }
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) { score += 42; flags.push({ severity: "High", title: "Raw IP address", detail: host }); }
+  if (["bit.ly", "tinyurl.com", "t.co", "rb.gy", "shorturl.at", "cutt.ly", "is.gd", "goo.gl"].includes(host)) { score += 28; flags.push({ severity: "Medium", title: "Shortened link", detail: `'${host}' hides final destination.` }); }
+  if (host.includes("xn--")) { score += 38; flags.push({ severity: "High", title: "Punycode lookalike", detail: host }); }
+  if (text.toLowerCase().startsWith("http://")) { score += 18; flags.push({ severity: "Medium", title: "Insecure HTTP", detail: "Avoid entering sensitive data." }); }
+  if (host.split(".").length >= 4) { score += 22; flags.push({ severity: "Medium", title: "Nested subdomains", detail: host }); }
+  const badTld = [".xyz", ".top", ".click", ".zip", ".tk", ".ml", ".ga", ".cf", ".vip", ".online", ".buzz", ".icu"].find((t) => host.endsWith(t));
+  if (badTld) { score += 24; flags.push({ severity: "Medium", title: `High-abuse TLD (${badTld})`, detail: "Common in short-lived scams." }); }
+  if (p.pathname.toLowerCase().endsWith(".apk")) { score += 45; flags.push({ severity: "High", title: "Direct APK download", detail: "Only install apps from official stores." }); }
+  if (["redirect", "url", "next", "to", "dest"].some((k) => p.searchParams.has(k))) { score += 18; flags.push({ severity: "Medium", title: "Redirect parameter", detail: "Can forward you elsewhere." }); }
+  const brands = { sbi: ["sbi.co.in", "onlinesbi.sbi"], hdfc: ["hdfcbank.com"], icici: ["icicibank.com"], paytm: ["paytm.com"], phonepe: ["phonepe.com"], amazon: ["amazon.in", "amazon.com"], flipkart: ["flipkart.com"] };
+  for (const [b, ok] of Object.entries(brands)) {
+    if (host.includes(b) && !ok.some((d) => host === d || host.endsWith("." + d))) {
+      score += 36; flags.push({ severity: "High", title: `Possible ${b.toUpperCase()} impersonation`, detail: host }); break;
+    }
+  }
+  const kw = ["login", "verify", "kyc", "otp", "update", "suspend", "reward", "prize", "cashback", "refund", "wedding", "invite", "challan", "apk", "claim"].filter((k) => `${host}${p.pathname}${p.search}`.toLowerCase().includes(k));
+  if (kw.length) { score += Math.min(30, kw.length * 10); flags.push({ severity: kw.length > 1 ? "High" : "Medium", title: "Sensitive URL keywords", detail: kw.join(", ") }); }
+  const lvl = score >= 55 ? "High Risk" : score >= 22 ? "Suspicious" : "Safe";
+  return { risk_level: lvl, score: Math.min(100, score), summary: summarize(lvl, flags, type), flags, extracted: { host, path: p.pathname || "/" }, next_steps: steps(lvl, type) };
+}
+
+function localQr(raw) {
+  const t = raw.trim();
+  if (!t) return { risk_level: "Unknown", score: 0, summary: "No QR data provided.", flags: [], extracted: {}, next_steps: steps("Unknown", "qr") };
+  if (t.toLowerCase().startsWith("upi://")) {
+    const p = new URL(t);
+    const pa = p.searchParams.get("pa") || "";
+    const pn = p.searchParams.get("pn") || "Unspecified";
+    const am = p.searchParams.get("am") || "";
+    const tn = p.searchParams.get("tn") || "";
+    let score = 12;
+    const flags = [{ severity: "Info", title: "UPI Payment QR", detail: "Scanning a QR only sends money — never enter a PIN to receive money." }];
+    if (am && Number(am) >= 5000) { score += 30; flags.push({ severity: "High", title: `High pre-filled amount (₹${am})`, detail: "Verify before approving." }); }
+    else if (am) { score += 14; flags.push({ severity: "Medium", title: `Pre-filled amount (₹${am})`, detail: "Confirm exact payment." }); }
+    if (/(refund|cashback|prize|won|lottery|kyc|urgent|verify|pin)/i.test(tn)) { score += 42; flags.push({ severity: "High", title: "Suspicious payment note", detail: tn }); }
+    if (/(refund|cashback|lottery|kyc|helpdesk|sbi|hdfc|paytm)/i.test(pa)) { score += 35; flags.push({ severity: "High", title: "Suspicious UPI handle", detail: pa }); }
+    const lvl = score >= 55 ? "High Risk" : score >= 22 ? "Suspicious" : "Safe";
+    return { risk_level: lvl, score: Math.min(100, score), summary: summarize(lvl, flags.filter((f) => f.severity !== "Info"), "qr"), flags, extracted: { type: "UPI Payment", payee: pa, name: pn, amount: am ? `₹${am}` : "Manual", note: tn || "None" }, next_steps: steps(lvl, "qr") };
+  }
+  if (/^(https?:\/\/|www\.)/i.test(t)) return localUrl(t.startsWith("www.") ? `http://${t}` : t, "qr");
+  if (/^(sms:|smsto:|tel:)/i.test(t)) return { risk_level: "Suspicious", score: 32, summary: "QR opens your dialer or SMS app.", flags: [{ severity: "Medium", title: "Auto SMS/Call action", detail: t.slice(0, 120) }], extracted: { type: "SMS/Tel" }, next_steps: steps("Suspicious", "qr") };
+  return { risk_level: "Unknown", score: 0, summary: "Plain text QR payload — verify carefully.", flags: [], extracted: { raw: t.slice(0, 160) }, next_steps: steps("Unknown", "qr") };
+}
+
+function localMsg(raw) {
+  const t = raw.trim();
+  if (t.length < 8) return { risk_level: "Unknown", score: 0, summary: "Message is too short to assess.", flags: [], extracted: {}, next_steps: steps("Unknown", "message") };
+  const rules = [
+    ["OTP / PIN Request", 38, /\b(otp|upi[\s-]?pin|cvv|mpin|password|secret code)\b/i, "Asks for sensitive verification codes."],
+    ["Threat / Account Block", 28, /\b(suspend|block(ed)?|deactivat|freez|disconnect|penalty|digital arrest|warrant)\b/i, "Uses fear or suspension threats."],
+    ["KYC / Bank / Tax Lure", 26, /\b(kyc|pan[\s-]?card|aadhaar|bank account|electricity bill|customs|challan)\b/i, "Impersonates bank or official notices."],
+    ["Urgency Pressure", 20, /\b(urgent|immediately|right now|within \d+\s*(min|hr)|last chance|hurry|final warning)\b/i, "Rushes action before verification."],
+    ["Reward / Job Lure", 24, /\b(won|winner|lottery|prize|cashback|work from home|part[\s-]?time job|earn ₹?\d+|daily income|telegram task|bonus)\b/i, "Unrealistic earnings or prize claim."],
+    ["Suspicious APK / Invite", 32, /(wedding\s*(card|invite|invitation)|\.apk\b|download\s+(this|the)\s+app|click here to view)/i, "Lures users into installing an APK."],
+    ["Remote Access App", 35, /\b(anydesk|teamviewer|quicksupport|screen\s*share)\b/i, "Requests screen-sharing control."],
+  ];
+  let score = 0;
+  const flags = [];
+  for (const [title, pts, re, detail] of rules) {
+    if (re.test(t)) { score += pts; flags.push({ severity: pts >= 28 ? "High" : "Medium", title, detail }); }
+  }
+  const urls = (t.match(/(https?:\/\/[^\s<>"']+|www\.[^\s<>"']+)/gi) || []).map((u) => (u.startsWith("www.") ? `http://${u}` : u));
+  let worst = 0;
+  urls.slice(0, 4).forEach((u) => {
+    const r = localUrl(u, "url");
+    worst = Math.max(worst, r.score);
+    if (r.risk_level === "High Risk" || r.risk_level === "Suspicious") {
+      flags.push({ severity: r.risk_level === "High Risk" ? "High" : "Medium", title: `Embedded ${r.risk_level} link`, detail: u });
+    }
+  });
+  if (urls.length) score = Math.max(score, worst) + (worst >= 22 ? 15 : 6);
+  const lvl = score >= 55 ? "High Risk" : score >= 22 ? "Suspicious" : "Safe";
+  return { risk_level: lvl, score: Math.min(100, score), summary: summarize(lvl, flags, "message"), flags, extracted: { urls_found: urls.slice(0, 4) }, next_steps: steps(lvl, "message") };
+}
+
+function smartDetectType(text) {
+  const t = text.trim();
+  if (/^upi:\/\//i.test(t)) return "qr";
+  if (!/\s/.test(t) && (/^https?:\/\//i.test(t) || /^www\./i.test(t) || /^[a-z0-9.-]+\.[a-z]{2,}(\/|$)/i.test(t))) return "url";
+  return "message";
+}
+
+// ---------- Health & Downloads ----------
+async function refreshHealth() {
+  const dot = $("#statusDot");
+  const st = $("#statusText");
+  const canTry = apiBase() || (location.protocol !== "file:" && location.protocol !== "capacitor:");
+  if (!canTry) return setOffline(dot, st);
+  try {
+    const r = await fetch(apiUrl("/api/health"), { cache: "no-store" });
+    if (!r.ok) throw new Error();
+    const d = await r.json();
+    state.online = true;
+    state.aiReady = Boolean(d.gemini?.configured);
+    $("#statTotal").textContent = d.stats.total_scans;
+    $("#statHigh").textContent = d.stats.high_risk_scans;
+    dot.className = state.aiReady ? "status-dot ai" : "status-dot server";
+    st.textContent = state.aiReady ? "Server + AI ready" : "Server connected";
+    $("#statMode").textContent = state.aiReady ? "AI + Rules" : "Server Rules";
+  } catch {
+    setOffline(dot, st);
+  }
+}
+
+function setOffline(dot, st) {
+  state.online = false;
+  state.aiReady = false;
+  const h = getHist();
+  $("#statTotal").textContent = h.length;
+  $("#statHigh").textContent = h.filter((x) => x.risk_level === "High Risk").length;
+  dot.className = "status-dot";
+  st.textContent = "On-device mode";
+  $("#statMode").textContent = "Local Rules";
+}
+
+async function checkDownloads() {
+  $("#apiBaseInput").value = localStorage.getItem(LS_API) || "";
+  const btn = $("#apkDlBtn");
+  const tag = $("#apkStatusTag");
+  if (!state.online) { btn.style.display = "none"; tag.textContent = "Android Studio"; return; }
+  try {
+    const d = await (await fetch(apiUrl("/api/downloads"))).json();
+    if (d.apk_available) {
+      btn.href = apiUrl(d.apk_url);
+      btn.style.display = "inline-flex";
+      tag.textContent = `${d.apk_size_mb} MB`;
+    }
+  } catch (_) {}
+}
+
+// ---------- Render Result ----------
+function renderResult(payload) {
+  const r = payload.result;
+  const ai = payload.ai || {};
+  const s = slug(r.risk_level);
+  const meta = Object.entries(r.extracted || {}).filter(([, v]) => v && !(Array.isArray(v) && !v.length));
+  const flagsHtml = (r.flags || []).length
+    ? r.flags.map((f) => `<div class="flag-row"><span class="sev-tag ${esc(String(f.severity || "").toLowerCase())}">${esc(f.severity)}</span><strong>${esc(f.title)}</strong> — ${esc(f.detail)}</div>`).join("")
+    : `<div class="flag-row" style="color:var(--ink-muted)">No specific warning signs triggered.</div>`;
+  const stepsHtml = (r.next_steps || []).map((x) => `<li>${esc(x)}</li>`).join("");
+  const reportBtn = (r.risk_level === "High Risk" || r.risk_level === "Suspicious") && payload.raw && payload.type !== "apk"
+    ? `<button type="button" class="btn btn-ghost btn-sm" id="quickReportBtn">Report to Scam DB</button>` : "";
+
+  $("#scanResult").innerHTML = `
+    <div class="result-card risk-${s}">
+      <div class="result-head">
+        <span class="risk-pill ${s}">${esc(r.risk_level)}</span>
+        <div class="score-meter">Score <strong>${r.score}/100</strong><div class="meter-track"><div class="meter-fill ${s}" style="width:${Math.max(4, r.score)}%"></div></div></div>
+      </div>
+      <p class="result-summary">${esc(r.summary)}</p>
+      <div class="result-cols">
+        <div class="sub-card"><h4>Signals</h4>${flagsHtml}</div>
+        <div class="sub-card"><h4>Next Steps</h4><ol class="clean-list" style="padding-left:18px">${stepsHtml}</ol></div>
+      </div>
+      ${meta.length ? `<div class="sub-card" style="margin-top:14px"><h4>Details</h4><dl class="kv-list">${meta.map(([k, v]) => `<dt>${esc(k.replace(/_/g, " "))}</dt><dd>${esc(Array.isArray(v) ? v.join(", ") : v)}</dd>`).join("")}</dl></div>` : ""}
+      <div class="result-foot">
+        <span>${esc(ai.note || "Local rule check")} · Safe does not guarantee harmless.</span>
+        ${reportBtn}
+      </div>
+    </div>`;
+
+  const rb = $("#quickReportBtn");
+  if (rb) rb.addEventListener("click", async () => {
+    await addDbEntry({ indicator: payload.raw, category: payload.type, risk_level: r.risk_level, reason: r.summary.slice(0, 140) });
+    rb.disabled = true;
+    rb.textContent = "Reported";
+  });
+}
+
+async function analyze(type, content, btn) {
+  const text = (content || "").trim();
+  if (!text) return toast("Enter something to check first.");
+  const orig = btn?.textContent;
+  if (btn) { btn.disabled = true; btn.textContent = "Checking..."; }
+  try {
+    let data;
+    if (state.online) {
+      const r = await fetch(apiUrl("/api/analyze"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type, content: text, use_ai: true }),
+      });
+      data = await r.json();
+      if (!r.ok) throw new Error(data.error || "Check failed");
+    } else {
+      const result = type === "qr" ? localQr(text) : type === "message" ? localMsg(text) : localUrl(text, type);
+      const hit = getDb().find((x) => text.toLowerCase().includes(x.indicator.toLowerCase()));
+      if (hit) {
+        result.score = Math.max(result.score, 88);
+        result.risk_level = "High Risk";
+        result.flags.unshift({ severity: "High", title: "Scam DB match", detail: `${hit.indicator}: ${hit.reason}` });
+        result.summary = `Matches reported item '${hit.indicator}'. ${hit.reason}`;
+      }
+      data = { type, result, ai: { note: "On-device rules" } };
+      addHist({ scan_type: type, target_preview: text.slice(0, 140), risk_level: result.risk_level, score: result.score, summary: result.summary });
+    }
+    data.raw = text;
+    renderResult(data);
+    refreshHealth();
+  } catch (e) {
+    toast(e.message || "Error running check.");
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = orig; }
+  }
+}
+
+// ---------- APK Static Check ----------
+async function inspectApk() {
+  if (!state.apkFile) return toast("Choose an .apk file first.");
+  const btn = $("#apkAnalyzeBtn");
+  btn.disabled = true;
+  btn.textContent = "Inspecting...";
+  try {
+    let data;
+    if (state.online) {
+      const fd = new FormData();
+      fd.append("file", state.apkFile);
+      const r = await fetch(apiUrl("/api/analyze/apk"), { method: "POST", body: fd });
+      data = await r.json();
+      if (!r.ok) throw new Error(data.error || "Inspection failed");
+    } else {
+      const buf = await state.apkFile.arrayBuffer();
+      const b = new Uint8Array(buf);
+      const isZip = b.length >= 4 && b[0] === 0x50 && b[1] === 0x4b;
+      const sample = isZip ? new TextDecoder("latin1").decode(b.subarray(0, Math.min(b.length, 4 * 1024 * 1024))) : "";
+      let score = 0;
+      const flags = [];
+      if (!isZip) { score = 40; flags.push({ severity: "High", title: "Invalid APK archive", detail: "Missing ZIP header." }); }
+      if (/(wedding|invite|challan|kyc|sbi|hdfc|paytm|loan|reward)/i.test(state.apkFile.name)) { score += 26; flags.push({ severity: "High", title: "Lure filename", detail: state.apkFile.name }); }
+      ["BIND_ACCESSIBILITY_SERVICE", "READ_SMS", "RECEIVE_SMS", "SYSTEM_ALERT_WINDOW", "REQUEST_INSTALL_PACKAGES"].forEach((p) => {
+        if (sample.includes(p)) { score += 24; flags.push({ severity: "High", title: `Permission: ${p}`, detail: "Sensitive capability detected statically." }); }
+      });
+      const lvl = !flags.length ? "Unknown" : score >= 55 ? "High Risk" : score >= 22 ? "Suspicious" : "Safe";
+      const result = { risk_level: lvl, score: Math.min(100, score), summary: summarize(lvl, flags, "apk"), flags, extracted: { filename: state.apkFile.name, size_kb: (state.apkFile.size / 1024).toFixed(1), mode: "Static on-device" }, next_steps: steps(lvl, "apk") };
+      data = { type: "apk", result, ai: { note: "Static on-device scan" } };
+      addHist({ scan_type: "apk", target_preview: state.apkFile.name, risk_level: result.risk_level, score: result.score, summary: result.summary });
+    }
+    renderResult(data);
+    refreshHealth();
+  } catch (e) {
+    toast(e.message || "APK check failed.");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Inspect APK";
+  }
+}
+
+// ---------- Camera & Offline QR Decoding ----------
+async function decodeFrame(src, w, h) {
+  if ("BarcodeDetector" in window) {
+    try {
+      const codes = await new BarcodeDetector({ formats: ["qr_code"] }).detect(src);
+      if (codes[0]?.rawValue) return codes[0].rawValue;
+    } catch (_) {}
+  }
+  if (typeof window.jsQR === "function" && w > 0 && h > 0) {
+    const c = $("#qrCanvas");
+    const sc = Math.min(1, 720 / Math.max(w, h));
+    c.width = Math.max(1, Math.round(w * sc));
+    c.height = Math.max(1, Math.round(h * sc));
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(src, 0, 0, c.width, c.height);
+    const img = ctx.getImageData(0, 0, c.width, c.height);
+    const hit = window.jsQR(img.data, c.width, c.height, { inversionAttempts: "attemptBoth" });
+    if (hit?.data) return hit.data;
+  }
+  return "";
+}
+
+function stopCamera() {
+  if (state.raf) { cancelAnimationFrame(state.raf); state.raf = null; }
+  if (state.stream) { state.stream.getTracks().forEach((t) => t.stop()); state.stream = null; }
+  state.track = null;
+  state.torch = false;
+  $("#qrCamWrap")?.classList.remove("active");
+  const tb = $("#qrTorchBtn");
+  if (tb) { tb.style.display = "none"; tb.textContent = "Flash"; }
+}
+
+async function startCamera() {
+  if (state.stream) return stopCamera();
+  if (!navigator.mediaDevices?.getUserMedia) return toast("Camera unavailable — upload an image or paste the code.");
+  const v = $("#qrVideo");
+  const wrap = $("#qrCamWrap");
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 } }, audio: false });
+    state.stream = stream;
+    state.track = stream.getVideoTracks()[0] || null;
+    v.srcObject = stream;
+    await v.play();
+    wrap.classList.add("active");
+    $("#qrCamStatus").textContent = "Point at a QR code";
+    if (state.track?.getCapabilities?.()?.torch) $("#qrTorchBtn").style.display = "inline-block";
+
+    let last = 0;
+    const loop = async (ts) => {
+      if (!state.stream) return;
+      if (ts - last >= 170 && v.readyState >= 2) {
+        last = ts;
+        const val = await decodeFrame(v, v.videoWidth, v.videoHeight);
+        if (val) {
+          if (navigator.vibrate) navigator.vibrate(55);
+          $("#qrInput").value = val;
+          $("#qrDecodeStatus").textContent = `Scanned: ${val.slice(0, 72)}`;
+          stopCamera();
+          toast("QR scanned");
+          analyze("qr", val, $("#qrAnalyzeBtn"));
+          return;
+        }
+      }
+      state.raf = requestAnimationFrame(loop);
+    };
+    state.raf = requestAnimationFrame(loop);
+  } catch (e) {
+    stopCamera();
+    toast(e?.name === "NotAllowedError" ? "Camera permission denied." : "No camera found — paste or upload instead.");
+  }
+}
+
+async function decodeImage(file) {
+  $("#qrDecodeStatus").textContent = "Reading image...";
+  try {
+    const bmp = await createImageBitmap(file);
+    const val = await decodeFrame(bmp, bmp.width, bmp.height);
+    if (bmp.close) bmp.close();
+    if (val) {
+      $("#qrInput").value = val;
+      $("#qrDecodeStatus").textContent = `Decoded: ${val.slice(0, 72)}`;
+      analyze("qr", val, $("#qrAnalyzeBtn"));
+    } else {
+      $("#qrDecodeStatus").textContent = "No QR found in image — paste manually below.";
+    }
+  } catch {
+    $("#qrDecodeStatus").textContent = "Could not read image.";
+  }
+}
+
+// ---------- Scam DB & History ----------
+async function loadDb() {
+  const q = ($("#dbSearch").value || "").trim();
+  let items = [];
+  if (state.online) {
+    items = (await (await fetch(apiUrl(`/api/scam-db${q ? `?q=${encodeURIComponent(q)}` : ""}`))).json()).items || [];
+  } else {
+    items = getDb().filter((i) => !q || i.indicator.toLowerCase().includes(q.toLowerCase()) || i.reason.toLowerCase().includes(q.toLowerCase()));
+  }
+  $("#dbCountTag").textContent = `${items.length} entries`;
+  $("#dbBody").innerHTML = items.length
+    ? items.map((i) => `<tr><td><code>${esc(i.indicator)}</code></td><td>${esc(i.category.toUpperCase())}</td><td><span class="risk-pill ${slug(i.risk_level)}" style="padding:2px 8px;font-size:0.72rem">${esc(i.risk_level)}</span></td><td>${esc(i.reason)}</td><td>${esc(i.reports_count || 1)}</td><td><button class="del-link" data-del="${esc(i.id)}">Remove</button></td></tr>`).join("")
+    : `<tr><td colspan="6" style="color:var(--ink-muted)">No entries found.</td></tr>`;
+  $$("[data-del]").forEach((b) => b.addEventListener("click", async () => {
+    if (state.online) await fetch(apiUrl(`/api/scam-db/${b.dataset.del}`), { method: "DELETE" });
+    else saveDb(getDb().filter((x) => String(x.id) !== b.dataset.del));
+    loadDb();
+  }));
+}
+
+async function addDbEntry(entry) {
+  if (state.online) {
+    const r = await fetch(apiUrl("/api/scam-db"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(entry) });
+    if (!r.ok) return toast("Could not add entry.");
+  } else {
+    const l = getDb();
+    const hit = l.find((x) => x.indicator.toLowerCase() === entry.indicator.toLowerCase());
+    if (hit) hit.reports_count = (hit.reports_count || 1) + 1;
+    else l.unshift({ id: Date.now(), reports_count: 1, ...entry });
+    saveDb(l);
+  }
+  toast("Saved to Scam DB");
+  loadDb();
+}
+
+async function loadHistory() {
+  const items = state.online
+    ? ((await (await fetch(apiUrl("/api/history?limit=60"))).json()).items || [])
+    : getHist();
+  $("#historyBody").innerHTML = items.length
+    ? items.map((h) => `<tr><td style="color:var(--ink-muted);white-space:nowrap">${esc((h.created_at || "").replace("T", " ").slice(0, 16))}</td><td>${esc((h.scan_type || "").toUpperCase())}</td><td style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(h.target_preview)}</td><td><span class="risk-pill ${slug(h.risk_level)}" style="padding:2px 8px;font-size:0.72rem">${esc(h.risk_level)}</span></td><td><strong>${esc(h.score)}</strong></td></tr>`).join("")
+    : `<tr><td colspan="5" style="color:var(--ink-muted)">No checks yet.</td></tr>`;
+}
+
+// ---------- Wire Events ----------
+function init() {
+  $$(".nav-btn[data-tab], .bnav-btn[data-tab]").forEach((b) => b.addEventListener("click", () => goTab(b.dataset.tab)));
+  $$("[data-jump]").forEach((b) => b.addEventListener("click", () => goTab(b.dataset.jump)));
+  $$("[data-open-scan]").forEach((b) => b.addEventListener("click", () => { goTab("scanner"); setScanMode(b.dataset.openScan); }));
+  $$(".mode-tab").forEach((b) => b.addEventListener("click", () => setScanMode(b.dataset.scanMode)));
+
+  $("#mobileMenuBtn").addEventListener("click", () => { $("#sidebar").classList.add("open"); $("#backdrop").classList.add("show"); });
+  $("#backdrop").addEventListener("click", closeDrawer);
+
+  $$("[data-theme-set]").forEach((b) => b.addEventListener("click", () => { applyTheme(b.dataset.themeSet); toast(`Theme: ${b.dataset.themeSet}`); }));
+
+  // Auth
+  $("#googleSignInBtn").addEventListener("click", handleGoogleClick);
+  $$(".auth-tab").forEach((b) => b.addEventListener("click", () => {
+    $$(".auth-tab").forEach((x) => x.classList.toggle("active", x === b));
+    $("#loginForm").classList.toggle("active", b.dataset.authMode === "login");
+    $("#registerForm").classList.toggle("active", b.dataset.authMode === "register");
+    showAuthErr("");
+  }));
+  $("#loginForm").addEventListener("submit", handleLogin);
+  $("#registerForm").addEventListener("submit", handleRegister);
+  $("#signOutBtn").addEventListener("click", handleSignOut);
+  $("#aboutSignOutBtn").addEventListener("click", handleSignOut);
+  $("#deleteAccountBtn").addEventListener("click", handleDeleteAccount);
+  $$("[data-pw-for]").forEach((b) => b.addEventListener("click", () => {
+    const inp = document.getElementById(b.dataset.pwFor);
+    inp.type = inp.type === "password" ? "text" : "password";
+    b.textContent = inp.type === "password" ? "Show" : "Hide";
+  }));
+
+  // Quick Home scan
+  $("#quickScanForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const val = $("#quickScanInput").value.trim();
+    if (!val) return toast("Paste a link, QR code, or message first.");
+    const mode = smartDetectType(val);
+    goTab("scanner");
+    setScanMode(mode);
+    if (mode === "qr") $("#qrInput").value = val;
+    else if (mode === "url") $("#urlInput").value = val;
+    else $("#msgInput").value = val;
+    analyze(mode, val, null);
+  });
+  $("#heroCameraBtn").addEventListener("click", () => { goTab("scanner"); setScanMode("qr"); startCamera(); });
+
+  // Samples & Clear
+  $$("[data-sample]").forEach((b) => b.addEventListener("click", () => {
+    const k = b.dataset.sample;
+    if (k.startsWith("qr-")) $("#qrInput").value = SAMPLES[k];
+    if (k.startsWith("url-")) $("#urlInput").value = SAMPLES[k];
+    if (k.startsWith("msg-")) $("#msgInput").value = SAMPLES[k];
+  }));
+  $$("[data-clear]").forEach((b) => b.addEventListener("click", () => { const el = document.getElementById(b.dataset.clear); if (el) el.value = ""; }));
+
+  // Scanner buttons
+  $("#qrAnalyzeBtn").addEventListener("click", () => analyze("qr", $("#qrInput").value, $("#qrAnalyzeBtn")));
+  $("#urlAnalyzeBtn").addEventListener("click", () => analyze("url", $("#urlInput").value, $("#urlAnalyzeBtn")));
+  $("#msgAnalyzeBtn").addEventListener("click", () => analyze("message", $("#msgInput").value, $("#msgAnalyzeBtn")));
+
+  // Camera + Image upload
+  $("#qrCamStartBtn").addEventListener("click", startCamera);
+  $("#qrCamStopBtn").addEventListener("click", stopCamera);
+  $("#qrTorchBtn").addEventListener("click", async () => {
+    if (!state.track) return;
+    try { state.torch = !state.torch; await state.track.applyConstraints({ advanced: [{ torch: state.torch }] }); $("#qrTorchBtn").textContent = state.torch ? "Flash Off" : "Flash"; }
+    catch { toast("Flash unavailable"); }
+  });
+  $("#qrUploadBtn").addEventListener("click", () => $("#qrFileInput").click());
+  $("#qrFileInput").addEventListener("change", (e) => e.target.files[0] && decodeImage(e.target.files[0]));
+  $("#qrDrop").addEventListener("dragover", (e) => { e.preventDefault(); $("#qrDrop").classList.add("dragover"); });
+  $("#qrDrop").addEventListener("dragleave", () => $("#qrDrop").classList.remove("dragover"));
+  $("#qrDrop").addEventListener("drop", (e) => { e.preventDefault(); $("#qrDrop").classList.remove("dragover"); e.dataTransfer.files[0] && decodeImage(e.dataTransfer.files[0]); });
+
+  // APK
+  const setApk = (f) => { state.apkFile = f; $("#apkName").textContent = f ? `${f.name} (${(f.size / 1024).toFixed(1)} KB)` : "Drop .apk file or click to select"; $("#apkAnalyzeBtn").disabled = !f; };
+  $("#apkFileInput").addEventListener("change", (e) => setApk(e.target.files[0] || null));
+  $("#apkDrop").addEventListener("dragover", (e) => { e.preventDefault(); $("#apkDrop").classList.add("dragover"); });
+  $("#apkDrop").addEventListener("dragleave", () => $("#apkDrop").classList.remove("dragover"));
+  $("#apkDrop").addEventListener("drop", (e) => { e.preventDefault(); $("#apkDrop").classList.remove("dragover"); e.dataTransfer.files[0] && setApk(e.dataTransfer.files[0]); });
+  $("#apkAnalyzeBtn").addEventListener("click", inspectApk);
+  $("#apkClearBtn").addEventListener("click", () => { $("#apkFileInput").value = ""; setApk(null); $("#scanResult").innerHTML = ""; });
+
+  // DB & History
+  $("#dbForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await addDbEntry({ indicator: $("#dbIndicator").value.trim(), category: $("#dbCategory").value, risk_level: $("#dbRisk").value, reason: $("#dbReason").value.trim() || "Reported item" });
+    e.target.reset();
+  });
+  $("#dbSearch").addEventListener("input", loadDb);
+  $("#clearHistoryBtn").addEventListener("click", async () => {
+    if (state.online) await fetch(apiUrl("/api/history"), { method: "DELETE" });
+    else localStorage.removeItem(LS_HIST);
+    loadHistory();
+    refreshHealth();
+    toast("History cleared");
+  });
+
+  // Helpline & Download
+  $("#copy1930Btn").addEventListener("click", async () => { try { await navigator.clipboard.writeText("1930"); toast("Copied 1930"); } catch { toast("1930"); } });
+  $("#copyStudioCmd").addEventListener("click", async () => { try { await navigator.clipboard.writeText('cd "C:\\Users\\Kuppa Anirudh\\.gemini\\antigravity\\scratch\\cyber-nova\\mobile"; npm.cmd run open:android'); toast("Command copied"); } catch {} });
+  $("#saveApiBtn").addEventListener("click", async () => {
+    const v = $("#apiBaseInput").value.trim().replace(/\/+$/, "");
+    if (v && !/^https?:\/\//i.test(v)) return toast("Use https:// or http://");
+    v ? localStorage.setItem(LS_API, v) : localStorage.removeItem(LS_API);
+    await refreshHealth();
+    toast(state.online ? "Connected" : "Unreachable — using local mode");
+  });
+  $("#resetApiBtn").addEventListener("click", async () => { localStorage.removeItem(LS_API); $("#apiBaseInput").value = ""; await refreshHealth(); toast("Reset to default"); });
+
+  window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); state.pwaPrompt = e; $("#installPwaBtn").style.display = "inline-flex"; });
+  $("#installPwaBtn").addEventListener("click", async () => {
+    if (!state.pwaPrompt) return;
+    state.pwaPrompt.prompt();
+    state.pwaPrompt = null;
+    $("#installPwaBtn").style.display = "none";
+  });
+}
+
+if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+}
+
+applyTheme(localStorage.getItem(LS_THEME) || "auto");
+init();
+(async () => {
+  const t0 = Date.now();
+  await refreshHealth();
+  await restoreSession();
+  setTimeout(() => {
+    const sp = $("#splashScreen");
+    if (sp) { sp.classList.add("hide"); setTimeout(() => sp.remove(), 420); }
+  }, Math.max(0, 1400 - (Date.now() - t0)));
+})();
