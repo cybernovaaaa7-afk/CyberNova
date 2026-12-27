@@ -15,10 +15,68 @@ const LS_HIST_PREFIX = "cyber_nova_history_v2:";
 const LS_CHAT_PREFIX = "cyber_nova_chat_v1:";
 const LS_DB = "cyber_nova_scamdb_v1";
 const LS_THEME = "cyber_nova_theme_v1";
+const LS_LANG = "cyber_nova_lang_v1";
 const LS_API = "cyber_nova_api_base_v1";
 const LS_TOKEN = "cyber_nova_auth_token_v1";
 const LS_USER = "cyber_nova_auth_user_v1";
 const LS_USERS = "cyber_nova_local_users_v1";
+
+const I18N = {
+  en: {
+    greetMorning: "Good morning",
+    greetAfternoon: "Good afternoon",
+    greetEvening: "Good evening",
+    heroSub: "Check any link, QR code, message, or APK before you act.",
+    quickPlaceholder: "Paste a link, UPI QR code, or suspicious message...",
+    checkBtn: "Check",
+    scanQrBtn: "Scan QR",
+    helplineTitle: "National Cyber Crime Helpline · 1930",
+    helplineSub: "Already clicked a suspicious link, shared an OTP, or paid a scammer? Act immediately.",
+    chatPlaceholder: "Ask CYBER NOVA AI anything about online safety...",
+    chatSend: "Send",
+    chatClear: "Clear chat",
+    chatWelcome: "Hi {name}! I'm your CYBER NOVA AI Safety Assistant. Ask me about suspicious links, QR payments, fake APKs, OTP scams, or what to do after a scam.",
+    chatPrivacy: "OTPs, phone numbers, emails, PAN, and card digits are masked before calling AI.",
+    risk: { Safe: "Safe", Suspicious: "Suspicious", "High Risk": "High Risk", Unknown: "Unknown" },
+    nav: { dashboard: "Home", qr: "QR Code Scanner", url: "Link & Website", message: "AI Message Scam", apk: "APK Shield", assistant: "AI Assistant", scamdb: "Scam DB", history: "History", emergency: "Helpline 1930", download: "Download", about: "About" },
+  },
+  hi: {
+    greetMorning: "सुप्रभात",
+    greetAfternoon: "नमस्ते",
+    greetEvening: "शुभ संध्या",
+    heroSub: "क्लिक या भुगतान करने से पहले किसी भी लिंक, QR कोड, संदेश या APK की जांच करें।",
+    quickPlaceholder: "लिंक, UPI QR कोड या संदिग्ध संदेश यहाँ पेस्ट करें...",
+    checkBtn: "जांचें",
+    scanQrBtn: "QR स्कैन",
+    helplineTitle: "राष्ट्रीय साइबर क्राइम हेल्पलाइन · 1930",
+    helplineSub: "किसी संदिग्ध लिंक पर क्लिक किया, OTP दिया या पैसे कट गए? तुरंत कार्रवाई करें।",
+    chatPlaceholder: "ऑनलाइन सुरक्षा के बारे में CYBER NOVA AI से कुछ भी पूछें...",
+    chatSend: "भेजें",
+    chatClear: "चैट साफ करें",
+    chatWelcome: "नमस्ते {name}! मैं आपका CYBER NOVA AI सुरक्षा सहायक हूँ। संदिग्ध लिंक, QR भुगतान, फर्जी APK या OTP ठगी के बारे में पूछें।",
+    chatPrivacy: "AI को भेजने से पहले OTP, फोन नंबर, ईमेल, PAN और कार्ड नंबर छुपा दिए जाते हैं।",
+    risk: { Safe: "सुरक्षित", Suspicious: "संदिग्ध", "High Risk": "उच्च जोखिम", Unknown: "अज्ञात" },
+    nav: { dashboard: "होम", qr: "QR स्कैनर", url: "लिंक और वेबसाइट", message: "AI संदेश स्कैन", apk: "APK शील्ड", assistant: "AI सहायक", scamdb: "स्कैम डेटाबेस", history: "इतिहास", emergency: "हेल्पलाइन 1930", download: "डाउनलोड", about: "परिचय" },
+  },
+  te: {
+    greetMorning: "శుభోదయం",
+    greetAfternoon: "నమస్కారం",
+    greetEvening: "శుభ సాయంత్రం",
+    heroSub: "క్లిక్ లేదా పేమెంట్ చేసే ముందు ఏ లింక్, QR కోడ్, మెసేజ్ లేదా APKనైనా చెక్ చేయండి.",
+    quickPlaceholder: "లింక్, UPI QR కోడ్ లేదా అనుమానాస్పద మెసేజ్ పేస్ట్ చేయండి...",
+    checkBtn: "చెక్",
+    scanQrBtn: "QR స్కాన్",
+    helplineTitle: "నేషనల్ సైబర్ క్రైమ్ హెల్ప్‌లైన్ · 1930",
+    helplineSub: "అనుమానాస్పద లింక్ క్లిక్ చేశారా, OTP ఇచ్చారా లేదా డబ్బు పోయిందా? వెంటనే చర్య తీసుకోండి.",
+    chatPlaceholder: "ఆన్‌లైన్ భద్రత గురించి CYBER NOVA AI ని ఏదైనా అడగండి...",
+    chatSend: "పంపండి",
+    chatClear: "చాట్ క్లియర్",
+    chatWelcome: "నమస్కారం {name}! నేను మీ CYBER NOVA AI భద్రతా సహాయకుడిని. అనుమానాస్పద లింకులు, QR పేమెంట్స్, నకిలీ APKలు లేదా OTP మోసాల గురించి అడగండి.",
+    chatPrivacy: "AIకి పంపే ముందు OTPలు, ఫోన్ నంబర్లు, ఈమెయిళ్లు, PAN మరియు కార్డు నంబర్లు దాచబడతాయి.",
+    risk: { Safe: "సురక్షితం", Suspicious: "అనుమానాస్పదం", "High Risk": "అధిక ప్రమాదం", Unknown: "తెలియదు" },
+    nav: { dashboard: "హోమ్", qr: "QR స్కానర్", url: "లింక్ & వెబ్‌సైట్", message: "AI మెసేజ్ స్కాన్", apk: "APK షీల్డ్", assistant: "AI సహాయకుడు", scamdb: "స్కామ్ డేటాబేస్", history: "చరిత్ర", emergency: "హెల్ప్‌లైన్ 1930", download: "డౌన్‌లోడ్", about: "గురించి" },
+  },
+};
 
 const SEED_DB = [
   { id: 1, indicator: "wedding-invite-apk.xyz", category: "url", risk_level: "High Risk", reason: "Sample demo entry: Fake wedding-invite APK domain.", source: "Demo", reports_count: 1 },
@@ -31,6 +89,7 @@ const state = {
   aiReady: false,
   user: null,
   authMode: "local",
+  lang: localStorage.getItem(LS_LANG) || "en",
   scanMode: "qr",
   apkFile: null,
   stream: null,
@@ -39,6 +98,40 @@ const state = {
   torch: false,
   pwaPrompt: null,
 };
+
+function t() { return I18N[state.lang] || I18N.en; }
+function riskLabel(lvl) { return (t().risk && t().risk[lvl]) || lvl; }
+
+function applyLang(lang) {
+  const code = I18N[lang] ? lang : "en";
+  state.lang = code;
+  localStorage.setItem(LS_LANG, code);
+  document.documentElement.lang = code;
+  $$("[data-lang-set]").forEach((b) => b.classList.toggle("active", b.dataset.langSet === code));
+  const d = t();
+  const qInp = $("#quickScanInput"); if (qInp) qInp.placeholder = d.quickPlaceholder;
+  const qBtn = $("#quickScanBtn"); if (qBtn) qBtn.textContent = d.checkBtn;
+  const heroSub = $(".hero-greeting p"); if (heroSub) heroSub.textContent = d.heroSub;
+  const hlTitle = $(".helpline-card h3"); if (hlTitle) hlTitle.textContent = d.helplineTitle;
+  const hlSub = $(".helpline-card p"); if (hlSub) hlSub.textContent = d.helplineSub;
+  const cInp = $("#chatInput"); if (cInp) cInp.placeholder = d.chatPlaceholder;
+  const cSend = $("#chatSendBtn"); if (cSend) cSend.textContent = d.chatSend;
+  const cClr = $("#chatClearBtn"); if (cClr) cClr.textContent = d.chatClear;
+  const cPriv = $(".chat-privacy"); if (cPriv) cPriv.textContent = d.chatPrivacy;
+
+  // Update sidebar labels cleanly keeping each SVG icon intact
+  Object.entries(d.nav).forEach(([key, label]) => {
+    const btn = document.querySelector(`.nav-btn[data-tab="${key}"], .nav-btn[data-open-scan="${key}"]`);
+    if (btn) {
+      const svg = btn.querySelector("svg");
+      btn.innerHTML = "";
+      if (svg) btn.appendChild(svg);
+      btn.appendChild(document.createTextNode(" " + label));
+    }
+  });
+  if (state.user) $("#greetingTitle").textContent = `${greeting()}, ${firstName(state.user.full_name)}`;
+  if ($("#tab-assistant")?.classList.contains("active")) renderChat();
+}
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
@@ -120,9 +213,9 @@ function setScanMode(mode) {
 // ---------- Greeting & Auth ----------
 function greeting() {
   const h = new Date().getHours();
-  if (h < 12) return "Good morning";
-  if (h < 17) return "Good afternoon";
-  return "Good evening";
+  if (h < 12) return t().greetMorning;
+  if (h < 17) return t().greetAfternoon;
+  return t().greetEvening;
 }
 function firstName(n) {
   return String(n || "there").trim().split(/\s+/)[0] || "there";
@@ -447,7 +540,8 @@ function renderChat(typing = false) {
   if (!feed) return;
   const list = getChat();
   if (!list.length && !typing) {
-    feed.innerHTML = `<div class="chat-msg assistant">Hi ${esc(firstName(state.user?.full_name))}! I'm your CYBER NOVA AI Safety Assistant. Ask me about suspicious links, QR payments, fake APKs, OTP scams, or what to do after a scam.<span class="chat-msg-meta">CYBER NOVA AI</span></div>`;
+    const welcome = t().chatWelcome.replace("{name}", esc(firstName(state.user?.full_name)));
+    feed.innerHTML = `<div class="chat-msg assistant">${welcome}<span class="chat-msg-meta">CYBER NOVA AI</span></div>`;
     return;
   }
   feed.innerHTML = list.map((m) => `
@@ -477,7 +571,7 @@ async function handleChatSend(e) {
       const r = await fetch(apiUrl("/api/assistant/chat"), {
         method: "POST",
         headers: authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ message: msg, history: history.slice(-8) }),
+        body: JSON.stringify({ message: msg, history: history.slice(-8), lang: state.lang }),
         signal: controller.signal,
       });
       clearTimeout(timer);
@@ -696,7 +790,7 @@ function renderResult(payload) {
   $("#scanResult").innerHTML = `
     <div class="result-card risk-${s}">
       <div class="result-head">
-        <span class="risk-pill ${s}">${esc(r.risk_level)}</span>
+        <span class="risk-pill ${s}">${esc(riskLabel(r.risk_level))}</span>
         <div class="score-meter">Score <strong>${r.score}/100</strong><div class="meter-track"><div class="meter-fill ${s}" style="width:${Math.max(4, r.score)}%"></div></div></div>
       </div>
       <p class="result-summary">${esc(r.summary)}</p>
@@ -746,7 +840,7 @@ async function analyze(type, content, btn) {
         const r = await fetch(apiUrl("/api/analyze"), {
           method: "POST",
           headers: authHeaders({ "Content-Type": "application/json" }),
-          body: JSON.stringify({ type, content: text, use_ai: true }),
+          body: JSON.stringify({ type, content: text, use_ai: true, lang: state.lang }),
           signal: controller.signal,
         });
         const ct = r.headers.get("content-type") || "";
@@ -971,6 +1065,7 @@ function init() {
   $("#backdrop").addEventListener("click", closeDrawer);
 
   $$("[data-theme-set]").forEach((b) => b.addEventListener("click", () => { applyTheme(b.dataset.themeSet); toast(`Theme: ${b.dataset.themeSet}`); }));
+  $$("[data-lang-set]").forEach((b) => b.addEventListener("click", () => { applyLang(b.dataset.langSet); toast(`Language: ${b.textContent}`); }));
 
   // Auth
   $("#googleSignInBtn").addEventListener("click", handleGoogleClick);
@@ -1087,7 +1182,22 @@ if ("serviceWorker" in navigator && (location.protocol === "https:" || location.
   window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
 }
 
+// Android Share-to-Scan hook (invoked automatically when user taps Share -> CYBER NOVA from WhatsApp/SMS/Chrome)
+window.cyberNovaHandleSharedText = function (rawText) {
+  const txt = String(rawText || "").trim();
+  if (!txt) return;
+  const mode = smartDetectType(txt);
+  goTab("scanner");
+  setScanMode(mode);
+  if (mode === "qr") $("#qrInput").value = txt;
+  else if (mode === "url") $("#urlInput").value = txt;
+  else $("#msgInput").value = txt;
+  toast("Checking shared item...");
+  analyze(mode, txt, null);
+};
+
 applyTheme(localStorage.getItem(LS_THEME) || "auto");
+applyLang(state.lang);
 init();
 (async () => {
   const t0 = Date.now();

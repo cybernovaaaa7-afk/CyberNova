@@ -200,16 +200,35 @@ def _extract_rest_interaction_text(resp: dict[str, Any]) -> str:
     return "\n".join(texts).strip()
 
 
+LANG_NAMES = {
+    "en": "English",
+    "hi": "Hindi (Devanagari script, clear everyday wording)",
+    "te": "Telugu (Telugu script, clear everyday wording)",
+}
+
+
+def _normalize_lang(lang: str | None) -> str:
+    code = str(lang or "en").strip().lower()[:2]
+    return code if code in LANG_NAMES else "en"
+
+
 def enhance_with_gemini(
     scan_type: str,
     user_input: str,
     local_result: dict[str, Any],
     db_match: dict[str, Any] | None = None,
+    lang: str = "en",
 ) -> dict[str, Any]:
     """
     Optionally enrich a local rule-based analysis with Gemini Decision 2 + Gemini Helium.
     Returns a metadata dict (never raises) so the app stays reliable offline or without a key.
     """
+    lang_code = _normalize_lang(lang)
+    lang_instruction = (
+        f" Respond in {LANG_NAMES[lang_code]}. Keep JSON keys and risk_level enum strictly in English."
+        if lang_code != "en"
+        else ""
+    )
     if not is_gemini_configured():
         return {
             "ai_used": False,
@@ -270,7 +289,7 @@ def enhance_with_gemini(
             interaction = client.interactions.create(
                 model="gemini-helium",
                 store=False,
-                system_instruction=SYSTEM_PROMPT,
+                system_instruction=SYSTEM_PROMPT + lang_instruction,
                 input=context_summary,
                 response_format={
                     "type": "text",
@@ -285,7 +304,7 @@ def enhance_with_gemini(
                 {
                     "model": "gemini-helium",
                     "store": False,
-                    "system_instruction": SYSTEM_PROMPT,
+                    "system_instruction": SYSTEM_PROMPT + lang_instruction,
                     "input": context_summary,
                     "response_format": {
                         "type": "text",
@@ -368,8 +387,35 @@ ASSISTANT_SYSTEM_PROMPT = (
 )
 
 
-def _offline_assistant_reply(user_message: str) -> str:
+def _offline_assistant_reply(user_message: str, lang: str = "en") -> str:
+    lang_code = _normalize_lang(lang)
     m = user_message.lower()
+    if lang_code == "hi":
+        if any(k in m for k in ("1930", "money", "lost", "scammed", "fraud", "paid", "debited", "पैसे", "ठगी", "धोखा")):
+            return (
+                "यदि आपके साथ ऑनलाइन धोखाधड़ी हुई है:\n"
+                "1. तुरंत राष्ट्रीय साइबर क्राइम हेल्पलाइन **1930** पर कॉल करें।\n"
+                "2. अपने बैंक ऐप में कार्ड, UPI या नेट बैंकिंग ब्लॉक करें।\n"
+                "3. चैट, लिंक और UTR ट्रांज़ैक्शन नंबर का स्क्रीनशॉट सुरक्षित रखें।\n"
+                "4. cybercrime.gov.in पर आधिकारिक शिकायत दर्ज करें।"
+            )
+        if any(k in m for k in ("apk", "install", "app", "wedding", "फाइल", "ऐप")):
+            return "व्हाट्सऐप या SMS से आई APK फाइल कभी इंस्टॉल न करें। अगर इंस्टॉल हो गई है तो Airplane Mode चालू करें, उसे अनइंस्टॉल करें और बैंकिंग ऐप न खोलें।"
+        return "अभी लाइव AI सर्वर से कनेक्शन नहीं हो सका। किसी भी संदिग्ध लिंक, QR कोड, संदेश या APK को ऊपर Scanner टूल में जांचें। OTP या PIN किसी को न दें — धोखाधड़ी पर **1930** पर कॉल करें।"
+
+    if lang_code == "te":
+        if any(k in m for k in ("1930", "money", "lost", "scammed", "fraud", "paid", "debited", "డబ్బు", "మోసం")):
+            return (
+                "మీరు ఆన్‌లైన్ మోసానికి గురైతే వెంటనే చేయవలసినవి:\n"
+                "1. వెంటనే నేషనల్ సైబర్ క్రైమ్ హెల్ప్‌లైన్ **1930** కు కాల్ చేయండి.\n"
+                "2. మీ బ్యాంక్ యాప్‌లో కార్డ్, UPI లేదా నెట్ బ్యాంకింగ్‌ను బ్లాక్ చేయండి.\n"
+                "3. చాట్‌లు, లింకులు మరియు UTR నంబర్ స్క్రీన్‌షాట్‌లను భద్రపరచండి.\n"
+                "4. cybercrime.gov.in లో ఫిర్యాదు చేయండి."
+            )
+        if any(k in m for k in ("apk", "install", "app", "wedding", "యాప్", "ఫైల్")):
+            return "వాట్సాప్ లేదా SMS ద్వారా వచ్చిన APK ఫైళ్లను ఎప్పుడూ ఇన్‌స్టాల్ చేయవద్దు. ఇప్పటికే ఇన్‌స్టాల్ చేసి ఉంటే Airplane Mode ఆన్ చేసి, యాప్‌ను అన్‌ఇన్‌స్టాల్ చేయండి."
+        return "ప్రస్తుతం లైవ్ AI సర్వర్ అందుబాటులో లేదు. అనుమానాస్పద లింక్, QR కోడ్, మెసేజ్ లేదా APKని పైన Scanner టూల్స్‌లో చెక్ చేయండి. OTP/PIN ఎవరికీ చెప్పకండి — మోసం జరిగితే **1930** కు కాల్ చేయండి."
+
     if any(k in m for k in ("1930", "money", "lost", "scammed", "fraud", "paid", "debited", "stolen")):
         return (
             "If you suspect financial fraud or unauthorized payment:\n"
@@ -401,16 +447,25 @@ def _offline_assistant_reply(user_message: str) -> str:
     )
 
 
-def chat_with_assistant(message: str, history: list[dict[str, str]] | None = None) -> dict[str, Any]:
-    """Single/multi-turn cyber-safety chat using gemini-helium with PII redaction and fast timeout."""
+def chat_with_assistant(
+    message: str,
+    history: list[dict[str, str]] | None = None,
+    lang: str = "en",
+) -> dict[str, Any]:
+    """Single/multi-turn cyber-safety chat using gemini-helium with PII redaction, fast timeout, and EN/HI/TE support."""
+    lang_code = _normalize_lang(lang)
+    lang_instruction = (
+        f" Always reply clearly in {LANG_NAMES[lang_code]}."
+        if lang_code != "en"
+        else ""
+    )
     clean_msg = redact_sensitive_numbers((message or "").strip()[:2000])
     if not clean_msg:
-        return {"reply": "Ask me anything about online scams, links, QR codes, or account safety.", "ai_used": False, "model": "offline"}
+        return {"reply": _offline_assistant_reply("", lang_code), "ai_used": False, "model": "offline", "lang": lang_code}
 
     if not is_gemini_configured():
-        return {"reply": _offline_assistant_reply(clean_msg), "ai_used": False, "model": "offline"}
+        return {"reply": _offline_assistant_reply(clean_msg, lang_code), "ai_used": False, "model": "offline", "lang": lang_code}
 
-    # Build a compact, sanitized transcript (last 8 turns max)
     convo_lines: list[str] = []
     for item in (history or [])[-8:]:
         role = "User" if item.get("role") == "user" else "Assistant"
@@ -429,7 +484,7 @@ def chat_with_assistant(message: str, history: list[dict[str, str]] | None = Non
             interaction = client.interactions.create(
                 model="gemini-helium",
                 store=False,
-                system_instruction=ASSISTANT_SYSTEM_PROMPT,
+                system_instruction=ASSISTANT_SYSTEM_PROMPT + lang_instruction,
                 input=prompt,
             )
             reply = (interaction.output_text or "").strip()
@@ -439,7 +494,7 @@ def chat_with_assistant(message: str, history: list[dict[str, str]] | None = Non
                 {
                     "model": "gemini-helium",
                     "store": False,
-                    "system_instruction": ASSISTANT_SYSTEM_PROMPT,
+                    "system_instruction": ASSISTANT_SYSTEM_PROMPT + lang_instruction,
                     "input": prompt,
                 },
                 extra_headers={"Api-Revision": "2026-05-20"},
@@ -447,8 +502,8 @@ def chat_with_assistant(message: str, history: list[dict[str, str]] | None = Non
             reply = _extract_rest_interaction_text(inter_resp)
 
         if reply:
-            return {"reply": reply, "ai_used": True, "model": "gemini-helium"}
+            return {"reply": reply, "ai_used": True, "model": "gemini-helium", "lang": lang_code}
     except Exception:
         pass
 
-    return {"reply": _offline_assistant_reply(clean_msg), "ai_used": False, "model": "offline"}
+    return {"reply": _offline_assistant_reply(clean_msg, lang_code), "ai_used": False, "model": "offline", "lang": lang_code}

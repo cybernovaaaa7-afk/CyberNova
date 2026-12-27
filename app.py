@@ -668,6 +668,7 @@ def api_analyze():
     scan_type = str(payload.get("type", "url")).strip().lower()
     raw_content = str(payload.get("content", "")).strip()
     use_ai = bool(payload.get("use_ai", True))
+    lang = str(payload.get("lang", "en")).strip().lower()[:2]
 
     if scan_type not in ("qr", "url", "website", "message"):
         return jsonify({"error": "Invalid scan type. Use qr, url, website, or message."}), 400
@@ -706,7 +707,7 @@ def api_analyze():
 
     # Step 3: Optional Gemini API enrichment
     if use_ai:
-        ai_info = enhance_with_gemini(scan_type, raw_content, result, db_match=db_match)
+        ai_info = enhance_with_gemini(scan_type, raw_content, result, db_match=db_match, lang=lang)
     else:
         ai_info = {
             "ai_used": False,
@@ -830,11 +831,12 @@ def api_assistant_chat():
     payload = request.get_json(silent=True) or {}
     message = str(payload.get("message", "")).strip()
     history = payload.get("history") if isinstance(payload.get("history"), list) else []
+    lang = str(payload.get("lang", "en")).strip().lower()[:2]
     if not message:
         return jsonify({"error": "Please type a question for the AI assistant."}), 400
     if len(message) > 2000:
         return jsonify({"error": "Message is too long (max 2,000 characters)."}), 400
-    resp = chat_with_assistant(message, history=history)
+    resp = chat_with_assistant(message, history=history, lang=lang)
     return jsonify(resp)
 
 
