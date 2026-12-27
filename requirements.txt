@@ -1,0 +1,7 @@
+Flask>=3.0.0
+python-dotenv>=1.0.0
+gunicorn>=22.0.0
+google-auth>=2.23.0
+requests>=2.31.0
+# Official SDK requires Python >= 3.11; on Python 3.9/3.10 gemini_service.py uses the REST API automatically.
+google-genai>=3.8.0; python_version >= "3.11"
