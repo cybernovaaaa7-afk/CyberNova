@@ -567,7 +567,7 @@ async function handleChatSend(e) {
   if (state.online) {
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 16000);
+      const timer = setTimeout(() => controller.abort(), 25000);
       const r = await fetch(apiUrl("/api/assistant/chat"), {
         method: "POST",
         headers: authHeaders({ "Content-Type": "application/json" }),
@@ -579,7 +579,7 @@ async function handleChatSend(e) {
       if (r.ok && ct.includes("application/json")) {
         const d = await r.json();
         reply = d.reply || "";
-        meta = d.ai_used ? `CYBER NOVA AI · ${d.model || "gemini-helium"}` : "Offline guidance";
+        meta = d.ai_used ? `CYBER NOVA AI · ${d.model || "gemini-3.5-flash-lite"}` : "Offline guidance";
       }
     } catch (_) {}
   }
@@ -727,13 +727,16 @@ function smartDetectType(text) {
 }
 
 // ---------- Health & Downloads ----------
-async function refreshHealth() {
+async function refreshHealth(retry = true) {
   const dot = $("#statusDot");
   const st = $("#statusText");
   const canTry = apiBase() || (location.protocol !== "file:" && location.protocol !== "capacitor:");
   if (!canTry) return setOffline(dot, st);
   try {
-    const r = await fetch(apiUrl("/api/health"), { cache: "no-store", headers: authHeaders() });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    const r = await fetch(apiUrl("/api/health"), { cache: "no-store", headers: authHeaders(), signal: controller.signal });
+    clearTimeout(timer);
     if (!r.ok) throw new Error();
     const d = await r.json();
     state.online = true;
@@ -744,6 +747,10 @@ async function refreshHealth() {
     st.textContent = state.aiReady ? "Server + AI ready" : "Server connected";
     $("#statMode").textContent = state.aiReady ? "AI + Rules" : "Server Rules";
   } catch {
+    if (retry) {
+      await new Promise((res) => setTimeout(res, 1800));
+      return refreshHealth(false);
+    }
     setOffline(dot, st);
   }
 }
@@ -835,7 +842,7 @@ async function analyze(type, content, btn) {
     let data;
     if (state.online) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 14000);
+      const timer = setTimeout(() => controller.abort(), 20000);
       try {
         const r = await fetch(apiUrl("/api/analyze"), {
           method: "POST",

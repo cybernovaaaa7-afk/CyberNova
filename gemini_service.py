@@ -129,8 +129,8 @@ def get_gemini_status() -> dict[str, Any]:
         "api_key_present": configured,
         "sdk_installed": sdk_installed,
         "transport": "google-genai SDK" if sdk_installed else "REST API (Python 3.9 compatible)",
-        "explanation_model": "gemini-helium",
-        "fallback_model": "gemini-3.5-flash-lite",
+        "explanation_model": "gemini-3.5-flash-lite",
+        "fallback_model": "gemini-helium",
         "decision_model": "gemini-decision-2",
         "thinking_level": "minimal",
     }
@@ -215,13 +215,13 @@ LANG_NAMES = {
 
 
 FAST_EXPLANATION_MODELS: tuple[tuple[str, float], ...] = (
-    ("gemini-helium", 7.5),
-    ("gemini-3.5-flash-lite", 4.5),
+    ("gemini-3.5-flash-lite", 7.0),
+    ("gemini-helium", 6.0),
 )
 
 FAST_CHAT_MODELS: tuple[tuple[str, float], ...] = (
-    ("gemini-helium", 8.0),
-    ("gemini-3.5-flash-lite", 5.5),
+    ("gemini-3.5-flash-lite", 8.0),
+    ("gemini-helium", 6.5),
 )
 
 
