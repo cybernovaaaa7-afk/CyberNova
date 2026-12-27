@@ -90,13 +90,16 @@ DECISION_QUESTIONS = {
 
 
 def redact_sensitive_numbers(text: str) -> str:
-    """Mask OTP-like codes and 12-16 digit Aadhaar/card numbers before sending to AI."""
+    """Mask OTPs, PINs, CVVs, Aadhaar/card numbers, PAN IDs, emails, and Indian phone numbers before AI calls."""
     redacted = re.sub(
-        r"(?i)\b(otp|pin|cvv|passcode|code)\s*(?:is|:|-)?\s*(\d{4,8})\b",
+        r"(?i)\b(otp|pin|cvv|passcode|mpin|code)\s*(?:is|:|-)?\s*(\d{4,8})\b",
         r"\1 [REDACTED]",
         text,
     )
     redacted = re.sub(r"\b(?:\d[ -]?){12,16}\b", "[REDACTED_NUMBER]", redacted)
+    redacted = re.sub(r"\b[A-Z]{5}\d{4}[A-Z]\b", "[REDACTED_PAN]", redacted)
+    redacted = re.sub(r"(?<!\d)(?:\+91[\s-]?)?[6-9]\d{9}(?!\d)", "[REDACTED_PHONE]", redacted)
+    redacted = re.sub(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b", "[REDACTED_EMAIL]", redacted)
     return redacted
 
 

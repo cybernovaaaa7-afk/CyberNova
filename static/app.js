@@ -65,12 +65,27 @@ function toast(msg) {
   toast._t = setTimeout(() => el.classList.remove("show"), 2500);
 }
 
+const DEFAULT_REMOTE_API = "https://cybernova-37el.onrender.com";
+
 function apiBase() {
-  return (localStorage.getItem(LS_API) || "").trim().replace(/\/+$/, "");
+  const saved = (localStorage.getItem(LS_API) || "").trim().replace(/\/+$/, "");
+  if (saved) return saved;
+  // Native Capacitor Android/iOS app automatically connects to the live Render server
+  if (window.Capacitor?.isNativePlatform?.() || location.protocol === "file:" || location.protocol === "capacitor:") {
+    return DEFAULT_REMOTE_API;
+  }
+  return "";
 }
 function apiUrl(path) {
   const b = apiBase();
   return b ? `${b}${path}` : path;
+}
+function authHeaders(extra = {}) {
+  const tok = localStorage.getItem(LS_TOKEN) || "";
+  if (tok && !tok.startsWith("local:")) {
+    return { Authorization: `Bearer ${tok}`, ...extra };
+  }
+  return { ...extra };
 }
 
 // ---------- Theme ----------
@@ -319,7 +334,10 @@ async function handleRegister(e) {
   const password = $("#regPassword").value;
   if (full_name.length < 2) return showAuthErr("Enter your full name.");
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return showAuthErr("Enter a valid email address.");
-  if (password.length < 6) return showAuthErr("Password must be at least 6 characters.");
+  if (password.length < 8) return showAuthErr("Password must be at least 8 characters.");
+  if (["password", "password1", "password123", "12345678", "qwerty123"].includes(password.toLowerCase())) {
+    return showAuthErr("Choose a stronger password.");
+  }
 
   const btn = $("#regSubmitBtn");
   btn.disabled = true;
@@ -455,7 +473,9 @@ function localUrl(raw, type = "url") {
   if (p.username || text.includes("@")) { score += 45; flags.push({ severity: "High", title: "Hidden '@' redirect", detail: `Real host: ${host}` }); }
   if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) { score += 42; flags.push({ severity: "High", title: "Raw IP address", detail: host }); }
   if (["bit.ly", "tinyurl.com", "t.co", "rb.gy", "shorturl.at", "cutt.ly", "is.gd", "goo.gl"].includes(host)) { score += 28; flags.push({ severity: "Medium", title: "Shortened link", detail: `'${host}' hides final destination.` }); }
-  if (host.includes("xn--")) { score += 38; flags.push({ severity: "High", title: "Punycode lookalike", detail: host }); }
+  if (host.includes("xn--") || /[^\x00-\x7f]/.test(host)) { score += 38; flags.push({ severity: "High", title: "Non-ASCII / Punycode lookalike", detail: host }); }
+  if (host.includes("rn") && ["amazon", "paytm", "instagram", "microsoft"].some((b) => host.replace(/rn/g, "m").includes(b) && !host.includes(b))) { score += 38; flags.push({ severity: "High", title: "Homograph typosquat ('rn'→'m')", detail: host }); }
+  if (host.includes("0") && ["google", "amazon", "kotak", "zomato", "facebook"].some((b) => host.replace(/0/g, "o").includes(b) && !host.includes(b))) { score += 38; flags.push({ severity: "High", title: "Homograph typosquat ('0'→'o')", detail: host }); }
   if (text.toLowerCase().startsWith("http://")) { score += 18; flags.push({ severity: "Medium", title: "Insecure HTTP", detail: "Avoid entering sensitive data." }); }
   if (host.split(".").length >= 4) { score += 22; flags.push({ severity: "Medium", title: "Nested subdomains", detail: host }); }
   const badTld = [".xyz", ".top", ".click", ".zip", ".tk", ".ml", ".ga", ".cf", ".vip", ".online", ".buzz", ".icu"].find((t) => host.endsWith(t));
@@ -508,6 +528,8 @@ function localMsg(raw) {
     ["Reward / Job Lure", 24, /\b(won|winner|lottery|prize|cashback|work from home|part[\s-]?time job|earn ₹?\d+|daily income|telegram task|bonus)\b/i, "Unrealistic earnings or prize claim."],
     ["Suspicious APK / Invite", 32, /(wedding\s*(card|invite|invitation)|\.apk\b|download\s+(this|the)\s+app|click here to view)/i, "Lures users into installing an APK."],
     ["Remote Access App", 35, /\b(anydesk|teamviewer|quicksupport|screen\s*share)\b/i, "Requests screen-sharing control."],
+    ["Digital Arrest / Agency Impersonation", 40, /\b(cbi|narcotics|ncb|supreme\s+court|cyber\s+cell|mumbai\s+police|trai|sim\s+(block|disconnect)|aadhaar\s+misuse|money\s+laundering)\b/i, "Real agencies never demand money or video-call 'digital arrests'."],
+    ["Fake Loan / FASTag / Utility Fee", 24, /\b(instant\s+loan|processing\s+fee|fastag|gas\s+connection|voter\s+id|passport\s+verify|free\s+laptop)\b/i, "Common fee-advance or utility scam lure."],
   ];
   let score = 0;
   const flags = [];
@@ -682,7 +704,7 @@ async function inspectApk() {
       const flags = [];
       if (!isZip) { score = 40; flags.push({ severity: "High", title: "Invalid APK archive", detail: "Missing ZIP header." }); }
       if (/(wedding|invite|challan|kyc|sbi|hdfc|paytm|loan|reward)/i.test(state.apkFile.name)) { score += 26; flags.push({ severity: "High", title: "Lure filename", detail: state.apkFile.name }); }
-      ["BIND_ACCESSIBILITY_SERVICE", "READ_SMS", "RECEIVE_SMS", "SYSTEM_ALERT_WINDOW", "REQUEST_INSTALL_PACKAGES"].forEach((p) => {
+      ["BIND_ACCESSIBILITY_SERVICE", "BIND_NOTIFICATION_LISTENER_SERVICE", "BIND_DEVICE_ADMIN", "READ_SMS", "RECEIVE_SMS", "SYSTEM_ALERT_WINDOW", "REQUEST_INSTALL_PACKAGES"].forEach((p) => {
         if (sample.includes(p)) { score += 24; flags.push({ severity: "High", title: `Permission: ${p}`, detail: "Sensitive capability detected statically." }); }
       });
       const lvl = !flags.length ? "Unknown" : score >= 55 ? "High Risk" : score >= 22 ? "Suspicious" : "Safe";
@@ -804,8 +826,10 @@ async function loadDb() {
     ? items.map((i) => `<tr><td><code>${esc(i.indicator)}</code></td><td>${esc(i.category.toUpperCase())}</td><td><span class="risk-pill ${slug(i.risk_level)}" style="padding:2px 8px;font-size:0.72rem">${esc(i.risk_level)}</span></td><td>${esc(i.reason)}</td><td>${esc(i.reports_count || 1)}</td><td><button class="del-link" data-del="${esc(i.id)}">Remove</button></td></tr>`).join("")
     : `<tr><td colspan="6" style="color:var(--ink-muted)">No entries found.</td></tr>`;
   $$("[data-del]").forEach((b) => b.addEventListener("click", async () => {
-    if (state.online) await fetch(apiUrl(`/api/scam-db/${b.dataset.del}`), { method: "DELETE" });
-    else saveDb(getDb().filter((x) => String(x.id) !== b.dataset.del));
+    if (state.online) {
+      const r = await fetch(apiUrl(`/api/scam-db/${b.dataset.del}`), { method: "DELETE", headers: authHeaders() });
+      if (!r.ok) return toast((await r.json().catch(() => ({}))).error || "Sign in required");
+    } else saveDb(getDb().filter((x) => String(x.id) !== b.dataset.del));
     loadDb();
   }));
 }
@@ -925,8 +949,10 @@ function init() {
   });
   $("#dbSearch").addEventListener("input", loadDb);
   $("#clearHistoryBtn").addEventListener("click", async () => {
-    if (state.online) await fetch(apiUrl("/api/history"), { method: "DELETE" });
-    else localStorage.removeItem(LS_HIST);
+    if (state.online) {
+      const r = await fetch(apiUrl("/api/history"), { method: "DELETE", headers: authHeaders() });
+      if (!r.ok) return toast((await r.json().catch(() => ({}))).error || "Sign in required");
+    } else localStorage.removeItem(LS_HIST);
     loadHistory();
     refreshHealth();
     toast("History cleared");

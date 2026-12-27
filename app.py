@@ -16,7 +16,10 @@ import os
 import re
 import secrets
 import sqlite3
-from datetime import datetime, timezone
+import threading
+import time
+from collections import defaultdict, deque
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -48,14 +51,79 @@ MAX_APK_BYTES = 20 * 1024 * 1024  # 20 MB cap for safe in-memory static inspecti
 app = Flask(__name__, static_folder="static", static_url_path="")
 app.config["MAX_CONTENT_LENGTH"] = MAX_APK_BYTES
 
+SESSION_TTL_DAYS = 30
+MAX_ANALYZE_CHARS = 10_000
+
+ALLOWED_ORIGINS = {
+    "https://cybernova-37el.onrender.com",
+    "https://localhost",
+    "http://localhost:5000",
+    "http://127.0.0.1:5000",
+    "capacitor://localhost",
+    "ionic://localhost",
+}
+
+COMMON_WEAK_PASSWORDS = {
+    "password", "password1", "password123", "123456", "1234567", "12345678",
+    "123456789", "qwerty", "qwerty123", "admin123", "letmein", "welcome",
+}
+
+# Lightweight in-memory sliding-window rate limiter (per client IP + bucket)
+_RATE_LOCK = threading.Lock()
+_RATE_BUCKETS: dict[tuple[str, str], deque[float]] = defaultdict(deque)
+
+
+def _client_ip() -> str:
+    fwd = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+    return fwd or (request.remote_addr or "unknown")
+
+
+def _check_rate_limit(bucket: str, limit: int, window_sec: int = 60) -> bool:
+    now = time.monotonic()
+    key = (_client_ip(), bucket)
+    with _RATE_LOCK:
+        q = _RATE_BUCKETS[key]
+        while q and now - q[0] > window_sec:
+            q.popleft()
+        if len(q) >= limit:
+            return False
+        q.append(now)
+        return True
+
+
+def _rate_limited_response():
+    return jsonify({"error": "Too many requests. Please wait a minute and try again."}), 429
+
 
 @app.after_request
-def add_cors_headers(response):
-    # Allow Capacitor Android/iOS apps and local previews to call /api/*
+def add_security_and_cors_headers(response):
+    # Hardened HTTP security headers
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(self), microphone=(), geolocation=()"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; "
+        "script-src 'self' https://accounts.google.com 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline' https://accounts.google.com; "
+        "img-src 'self' data: blob:; "
+        "media-src 'self' blob:; "
+        "connect-src 'self' https://cybernova-37el.onrender.com https://accounts.google.com https://www.googleapis.com; "
+        "frame-src https://accounts.google.com; "
+        "object-src 'none'; "
+        "base-uri 'self';"
+    )
+    if request.is_secure or request.headers.get("X-Forwarded-Proto") == "https":
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+
+    # Strict CORS allowlist for mobile Capacitor & official web origins
     if request.path.startswith("/api/"):
-        response.headers["Access-Control-Allow-Origin"] = "*"
-        response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
-        response.headers["Access-Control-Allow-Methods"] = "GET, POST, DELETE, OPTIONS"
+        origin = request.headers.get("Origin", "")
+        if origin in ALLOWED_ORIGINS:
+            response.headers["Access-Control-Allow-Origin"] = origin
+            response.headers["Vary"] = "Origin"
+            response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
+            response.headers["Access-Control-Allow-Methods"] = "GET, POST, DELETE, OPTIONS"
     return response
 
 
@@ -244,22 +312,36 @@ def _get_bearer_token() -> str:
 
 def _current_user() -> dict[str, Any] | None:
     token = _get_bearer_token()
-    if not token:
+    if not token or len(token) < 16 or len(token) > 256:
         return None
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=SESSION_TTL_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     with get_db() as conn:
         row = conn.execute(
             """
-            SELECT u.id, u.full_name, u.email, u.created_at
+            SELECT u.id, u.full_name, u.email, u.created_at, s.created_at AS session_created_at
             FROM sessions s
             JOIN users u ON u.id = s.user_id
             WHERE s.token = ?
             """,
             (token,),
         ).fetchone()
-        return dict(row) if row else None
+        if not row:
+            return None
+        if row["session_created_at"] < cutoff:
+            conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+            conn.commit()
+            return None
+        return {
+            "id": row["id"],
+            "full_name": row["full_name"],
+            "email": row["email"],
+            "created_at": row["created_at"],
+        }
 
 
 def _issue_session(conn: sqlite3.Connection, user_id: int) -> str:
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=SESSION_TTL_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    conn.execute("DELETE FROM sessions WHERE created_at < ?", (cutoff,))
     token = secrets.token_urlsafe(32)
     conn.execute(
         "INSERT INTO sessions (token, user_id, created_at) VALUES (?, ?, ?)",
@@ -270,6 +352,8 @@ def _issue_session(conn: sqlite3.Connection, user_id: int) -> str:
 
 @app.route("/api/auth/register", methods=["POST"])
 def api_auth_register():
+    if not _check_rate_limit("auth_register", limit=10, window_sec=60):
+        return _rate_limited_response()
     payload = request.get_json(silent=True) or {}
     full_name = str(payload.get("full_name", "")).strip()
     email = str(payload.get("email", "")).strip().lower()
@@ -279,8 +363,10 @@ def api_auth_register():
         return jsonify({"error": "Please enter your name (at least 2 characters)."}), 400
     if not EMAIL_RE.match(email):
         return jsonify({"error": "Please enter a valid email address."}), 400
-    if len(password) < 6:
-        return jsonify({"error": "Password must be at least 6 characters."}), 400
+    if len(password) < 8:
+        return jsonify({"error": "Password must be at least 8 characters."}), 400
+    if password.lower() in COMMON_WEAK_PASSWORDS:
+        return jsonify({"error": "That password is too common. Please choose a stronger one."}), 400
 
     pw_hash = generate_password_hash(password)
     now = _now_iso()
@@ -314,6 +400,8 @@ def api_auth_register():
 
 @app.route("/api/auth/login", methods=["POST"])
 def api_auth_login():
+    if not _check_rate_limit("auth_login", limit=15, window_sec=60):
+        return _rate_limited_response()
     payload = request.get_json(silent=True) or {}
     email = str(payload.get("email", "")).strip().lower()
     password = str(payload.get("password", ""))
@@ -552,6 +640,8 @@ def api_health():
 
 @app.route("/api/analyze", methods=["POST"])
 def api_analyze():
+    if not _check_rate_limit("analyze", limit=30, window_sec=60):
+        return _rate_limited_response()
     payload = request.get_json(silent=True) or {}
     scan_type = str(payload.get("type", "url")).strip().lower()
     raw_content = str(payload.get("content", "")).strip()
@@ -561,6 +651,8 @@ def api_analyze():
         return jsonify({"error": "Invalid scan type. Use qr, url, website, or message."}), 400
     if not raw_content:
         return jsonify({"error": "Please enter content to analyze."}), 400
+    if len(raw_content) > MAX_ANALYZE_CHARS:
+        return jsonify({"error": f"Input exceeds the {MAX_ANALYZE_CHARS:,}-character safety limit."}), 400
 
     # Step 1: Rule-based analysis
     if scan_type == "qr":
@@ -617,10 +709,12 @@ def api_analyze():
 
 @app.route("/api/analyze/apk", methods=["POST"])
 def api_analyze_apk():
+    if not _check_rate_limit("analyze_apk", limit=15, window_sec=60):
+        return _rate_limited_response()
     if "file" not in request.files:
         return jsonify({"error": "No APK file uploaded."}), 400
     uploaded = request.files["file"]
-    filename = uploaded.filename or "upload.apk"
+    filename = os.path.basename((uploaded.filename or "upload.apk").replace("\\", "/")) or "upload.apk"
     data = uploaded.read()
     use_ai = request.form.get("use_ai", "true").lower() == "true"
 
@@ -686,6 +780,8 @@ def api_history():
 
 @app.route("/api/history", methods=["DELETE"])
 def api_clear_history():
+    if not _current_user():
+        return jsonify({"error": "Sign in required to clear scan history."}), 401
     with get_db() as conn:
         conn.execute("DELETE FROM scans")
         conn.commit()
@@ -719,6 +815,8 @@ def api_scam_db_list():
 
 @app.route("/api/scam-db", methods=["POST"])
 def api_scam_db_add():
+    if not _check_rate_limit("scam_db_add", limit=20, window_sec=60):
+        return _rate_limited_response()
     payload = request.get_json(silent=True) or {}
     indicator = str(payload.get("indicator", "")).strip()
     category = str(payload.get("category", "url")).strip().lower()
@@ -760,10 +858,29 @@ def api_scam_db_add():
 
 @app.route("/api/scam-db/<int:entry_id>", methods=["DELETE"])
 def api_scam_db_delete(entry_id: int):
+    if not _current_user():
+        return jsonify({"error": "Sign in required to remove Scam DB entries."}), 401
     with get_db() as conn:
         conn.execute("DELETE FROM scam_db WHERE id = ?", (entry_id,))
         conn.commit()
     return jsonify({"deleted": entry_id})
+
+
+@app.route("/api/security/status", methods=["GET"])
+def api_security_status():
+    return jsonify(
+        {
+            "rate_limiting": True,
+            "security_headers": True,
+            "hsts_on_https": True,
+            "cors_allowlist": True,
+            "session_expiry_days": SESSION_TTL_DAYS,
+            "apk_static_only": True,
+            "zip_bomb_guard": True,
+            "ai_pii_redaction": True,
+            "ai_store_disabled": True,
+        }
+    )
 
 
 @app.errorhandler(413)

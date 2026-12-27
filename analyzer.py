@@ -85,6 +85,16 @@ TRUSTED_BRAND_DOMAINS = {
     "netflix": ("netflix.com",),
     "google": ("google.com", "accounts.google.com", "google.co.in"),
     "microsoft": ("microsoft.com", "login.microsoftonline.com"),
+    "airtel": ("airtel.in",),
+    "jio": ("jio.com",),
+    "zomato": ("zomato.com",),
+    "swiggy": ("swiggy.com",),
+    "meesho": ("meesho.com",),
+    "canara": ("canarabank.com",),
+    "unionbank": ("unionbankofindia.co.in",),
+    "bajaj": ("bajajfinserv.in",),
+    "instagram": ("instagram.com",),
+    "facebook": ("facebook.com", "fb.com"),
 }
 
 SUSPICIOUS_URL_KEYWORDS = [
@@ -169,6 +179,18 @@ MESSAGE_PATTERNS = [
         re.compile(r"\b(anydesk|teamviewer|quicksupport|rustdesk|screen\s*share|install\s+support\s+app)\b", re.I),
         "Asks to install remote-control or screen-sharing tools often abused in banking scams.",
     ),
+    (
+        "Digital Arrest / Law-Enforcement Impersonation",
+        40,
+        re.compile(r"\b(cbi|ed\s+notice|narcotics|ncb|supreme\s+court|cyber\s+cell|mumbai\s+police|trai|sim\s+(block|disconnect)|aadhaar\s+misuse|illegal\s+parcel|money\s+laundering)\b", re.I),
+        "Impersonates police, CBI, TRAI, or courts — real agencies never demand money or video-call 'digital arrests'.",
+    ),
+    (
+        "Fake Loan / FASTag / Utility Fee Lure",
+        24,
+        re.compile(r"\b(instant\s+loan|zero\s+interest|processing\s+fee|fastag|gas\s+connection|voter\s+id|passport\s+verify|pm\s+yojana|free\s+laptop|recharge\s+free)\b", re.I),
+        "Matches common fee-advance, fake subsidy, or utility-disconnection lures.",
+    ),
 ]
 
 DANGEROUS_APK_PERMISSIONS = {
@@ -176,6 +198,16 @@ DANGEROUS_APK_PERMISSIONS = {
         "Critical",
         35,
         "Can read everything on your screen and tap buttons automatically (common in banking malware).",
+    ),
+    "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE": (
+        "Critical",
+        32,
+        "Can read every notification silently, including OTPs and banking alerts, even without SMS permission.",
+    ),
+    "android.permission.BIND_DEVICE_ADMIN": (
+        "Critical",
+        30,
+        "Can lock settings and resist being uninstalled from your phone.",
     ),
     "android.permission.READ_SMS": (
         "High",
@@ -436,13 +468,31 @@ def analyze_url(raw_url: str, scan_type: str = "url") -> dict[str, Any]:
             "detail": f"'{host_no_www}' masks the final website address, which scammers often abuse in WhatsApp/SMS links.",
         })
 
-    if "xn--" in host:
+    if "xn--" in host or any(ord(ch) > 127 for ch in host):
         score += 38
         flags.append({
             "severity": "High",
-            "title": "Punycode lookalike characters detected",
-            "detail": "Internationalized 'xn--' domains are frequently used to visually imitate trusted brands.",
+            "title": "Non-ASCII / Punycode lookalike characters detected",
+            "detail": "Internationalized or mixed-script domains are frequently used to visually imitate trusted brands.",
         })
+
+    # Character-substitution homograph cues (e.g., arnazon, g00gle, pay0tm)
+    homograph_checks = [
+        ("rn", "m", ("amazon", "paytm", "instagram", "microsoft")),
+        ("0", "o", ("google", "amazon", "kotak", "zomato", "facebook")),
+    ]
+    for fake_sub, real_sub, targets in homograph_checks:
+        if fake_sub in host_no_www:
+            normalized = host_no_www.replace(fake_sub, real_sub)
+            for t in targets:
+                if t in normalized and t not in host_no_www:
+                    score += 38
+                    flags.append({
+                        "severity": "High",
+                        "title": f"Visual spoof / typosquat of {t.upper()}",
+                        "detail": f"'{host_no_www}' substitutes '{fake_sub}' for '{real_sub}' to mimic {t.upper()}.",
+                    })
+                    break
 
     if has_explicit_http:
         score += 18
@@ -479,12 +529,12 @@ def analyze_url(raw_url: str, scan_type: str = "url") -> dict[str, Any]:
             "detail": "Phishing domains often stack hyphens (e.g., sbi-kyc-verify-now.xyz).",
         })
 
-    if path_lower.endswith(".apk") or ".apk?" in full_lower or path_lower.endswith(".exe"):
+    if any(path_lower.endswith(ext) for ext in (".apk", ".exe", ".scr", ".bat", ".msi", ".vbs", ".ps1")) or ".apk?" in full_lower:
         score += 45
         flags.append({
             "severity": "High",
             "title": "Direct executable / APK download link",
-            "detail": "Downloads an installable app directly from a link instead of an official app store.",
+            "detail": "Downloads an installable app or script directly from a link instead of an official app store.",
         })
 
     # Brand impersonation check
@@ -806,7 +856,21 @@ def analyze_apk_bytes(filename: str, data: bytes) -> dict[str, Any]:
 
     try:
         with zipfile.ZipFile(io.BytesIO(data), "r") as zf:
-            names = zf.namelist()
+            infos = zf.infolist()
+            if len(infos) > 5000:
+                return {
+                    "risk_level": "High Risk",
+                    "score": 78,
+                    "summary": "APK archive contains an abnormally huge number of entries (possible zip-bomb or obfuscation).",
+                    "flags": [{
+                        "severity": "High",
+                        "title": f"Excessive archive entries ({len(infos)})",
+                        "detail": "Archive inspection stopped safely to protect device memory.",
+                    }],
+                    "extracted": {"filename": filename, "size_kb": size_kb, "sha256": sha256},
+                    "next_steps": _default_steps("High Risk", "apk"),
+                }
+            names = [i.filename for i in infos]
             has_manifest = "AndroidManifest.xml" in names
             dex_files = [n for n in names if n.endswith(".dex")]
             nested_apks = [n for n in names if n.lower().endswith(".apk")]

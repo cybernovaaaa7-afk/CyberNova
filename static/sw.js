@@ -1,4 +1,4 @@
-const CACHE_NAME = "cyber-nova-shell-v8";
+const CACHE_NAME = "cyber-nova-shell-v10";
 const SHELL_ASSETS = [
   "./",
   "./index.html",

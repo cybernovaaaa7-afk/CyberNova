@@ -2,4 +2,4 @@ User-agent: *
 Allow: /
 Disallow: /api/
 
-Sitemap: https://cyber-nova.onrender.com/sitemap.xml
+Sitemap: https://cybernova-37el.onrender.com/sitemap.xml
