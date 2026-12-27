@@ -130,7 +130,9 @@ def get_gemini_status() -> dict[str, Any]:
         "sdk_installed": sdk_installed,
         "transport": "google-genai SDK" if sdk_installed else "REST API (Python 3.9 compatible)",
         "explanation_model": "gemini-helium",
+        "fallback_model": "gemini-3.5-flash-lite",
         "decision_model": "gemini-decision-2",
+        "thinking_level": "minimal",
     }
 
 
@@ -142,7 +144,12 @@ def _merge_risk(local_level: str, ai_level: str | None) -> str:
     return ai_level
 
 
-def _post_json(url: str, payload: dict[str, Any], extra_headers: dict[str, str] | None = None) -> dict[str, Any]:
+def _post_json(
+    url: str,
+    payload: dict[str, Any],
+    extra_headers: dict[str, str] | None = None,
+    timeout: float = 8.0,
+) -> dict[str, Any]:
     headers = {
         "x-goog-api-key": _api_key(),
         "Content-Type": "application/json",
@@ -155,7 +162,7 @@ def _post_json(url: str, payload: dict[str, Any], extra_headers: dict[str, str] 
         headers=headers,
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=8) as resp:
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
@@ -205,6 +212,94 @@ LANG_NAMES = {
     "hi": "Hindi (Devanagari script, clear everyday wording)",
     "te": "Telugu (Telugu script, clear everyday wording)",
 }
+
+
+FAST_EXPLANATION_MODELS: tuple[tuple[str, float], ...] = (
+    ("gemini-helium", 7.5),
+    ("gemini-3.5-flash-lite", 4.5),
+)
+
+FAST_CHAT_MODELS: tuple[tuple[str, float], ...] = (
+    ("gemini-helium", 8.0),
+    ("gemini-3.5-flash-lite", 5.5),
+)
+
+
+def _call_interaction_text(
+    *,
+    model: str,
+    prompt: str,
+    system_instruction: str,
+    timeout_s: float,
+    use_sdk: bool,
+    response_format: dict[str, Any] | None = None,
+) -> str:
+    """Call Gemini Interactions API with minimal thinking for fast everyday responses."""
+    gen_config = {"thinking_level": "minimal"}
+    if use_sdk:
+        from google import genai
+
+        client = genai.Client(http_options={"timeout": int(timeout_s * 1000), "retry_options": {"attempts": 1}})
+        kwargs: dict[str, Any] = {
+            "model": model,
+            "store": False,
+            "system_instruction": system_instruction,
+            "input": prompt,
+            "generation_config": gen_config,
+            "timeout": timeout_s,
+            "automatic_continuation": False,
+        }
+        if response_format is not None:
+            kwargs["response_format"] = response_format
+        interaction = client.interactions.create(**kwargs)
+        return (interaction.output_text or "").strip()
+
+    body: dict[str, Any] = {
+        "model": model,
+        "store": False,
+        "system_instruction": system_instruction,
+        "input": prompt,
+        "generation_config": gen_config,
+    }
+    if response_format is not None:
+        body["response_format"] = response_format
+    inter_resp = _post_json(
+        "https://generativelanguage.googleapis.com/v1beta/interactions",
+        body,
+        extra_headers={"Api-Revision": "2026-05-20"},
+        timeout=timeout_s,
+    )
+    return _extract_rest_interaction_text(inter_resp)
+
+
+def _run_explanation_with_fallback(
+    context_summary: str,
+    system_instruction: str,
+    use_sdk: bool,
+) -> tuple[dict[str, Any], str, list[str]]:
+    errors: list[str] = []
+    rf = {
+        "type": "text",
+        "mime_type": "application/json",
+        "schema": EXPLANATION_SCHEMA,
+    }
+    for model_name, t_s in FAST_EXPLANATION_MODELS:
+        try:
+            raw_json = _call_interaction_text(
+                model=model_name,
+                prompt=context_summary,
+                system_instruction=system_instruction,
+                timeout_s=t_s,
+                use_sdk=use_sdk,
+                response_format=rf,
+            )
+            if not raw_json:
+                errors.append(f"{model_name}: Empty response")
+                continue
+            return json.loads(raw_json), model_name, errors
+        except Exception as exc:
+            errors.append(f"{model_name}: {type(exc).__name__}: {str(exc)[:140]}")
+    raise RuntimeError("; ".join(errors) or "All explanation models failed")
 
 
 def _normalize_lang(lang: str | None) -> str:
@@ -281,43 +376,12 @@ def enhance_with_gemini(
             answers = dec_resp.get("answers") or {}
         return _extract_decision_payload(answers)
 
-    def _run_explanation() -> dict[str, Any]:
-        if use_sdk:
-            from google import genai
-
-            client = genai.Client(http_options={"timeout": 10_000, "retry_options": {"attempts": 1}})
-            interaction = client.interactions.create(
-                model="gemini-helium",
-                store=False,
-                system_instruction=SYSTEM_PROMPT + lang_instruction,
-                input=context_summary,
-                timeout=10.0,
-                automatic_continuation=False,
-                response_format={
-                    "type": "text",
-                    "mime_type": "application/json",
-                    "schema": EXPLANATION_SCHEMA,
-                },
-            )
-            raw_json = interaction.output_text
-        else:
-            inter_resp = _post_json(
-                "https://generativelanguage.googleapis.com/v1beta/interactions",
-                {
-                    "model": "gemini-helium",
-                    "store": False,
-                    "system_instruction": SYSTEM_PROMPT + lang_instruction,
-                    "input": context_summary,
-                    "response_format": {
-                        "type": "text",
-                        "mime_type": "application/json",
-                        "schema": EXPLANATION_SCHEMA,
-                    },
-                },
-                extra_headers={"Api-Revision": "2026-05-20"},
-            )
-            raw_json = _extract_rest_interaction_text(inter_resp)
-        return json.loads(raw_json)
+    def _run_explanation() -> tuple[dict[str, Any], str, list[str]]:
+        return _run_explanation_with_fallback(
+            context_summary=context_summary,
+            system_instruction=SYSTEM_PROMPT + lang_instruction,
+            use_sdk=use_sdk,
+        )
 
     # Run both Gemini models in parallel with strict wall-clock timeouts so Gunicorn never stalls
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -325,7 +389,7 @@ def enhance_with_gemini(
         f_exp = pool.submit(_run_explanation)
 
         try:
-            decision_payload = f_dec.result(timeout=10)
+            decision_payload = f_dec.result(timeout=9.5)
             if decision_payload:
                 ai_info["decisions"] = decision_payload
                 ai_info["models"].append("gemini-decision-2")
@@ -336,9 +400,11 @@ def enhance_with_gemini(
             ai_info["decision_error"] = str(exc)[:180]
 
         try:
-            parsed = f_exp.result(timeout=12)
+            parsed, used_model, fallback_errors = f_exp.result(timeout=12.5)
             ai_info["explanation"] = parsed
-            ai_info["models"].append("gemini-helium")
+            ai_info["models"].append(used_model)
+            if fallback_errors:
+                ai_info["explanation_fallback_from"] = fallback_errors
             ai_info["ai_used"] = True
 
             merged = _merge_risk(local_result["risk_level"], parsed.get("risk_level"))
@@ -478,44 +544,34 @@ def chat_with_assistant(
     prompt = "\n".join(convo_lines)
 
     use_sdk = _has_genai_sdk()
-    last_error = ""
-    try:
-        if use_sdk:
-            from google import genai
-
-            client = genai.Client(http_options={"timeout": 12_000, "retry_options": {"attempts": 1}})
-            interaction = client.interactions.create(
-                model="gemini-helium",
-                store=False,
+    errors: list[str] = []
+    for model_name, t_s in FAST_CHAT_MODELS:
+        try:
+            reply = _call_interaction_text(
+                model=model_name,
+                prompt=prompt,
                 system_instruction=ASSISTANT_SYSTEM_PROMPT + lang_instruction,
-                input=prompt,
-                timeout=12.0,
-                automatic_continuation=False,
+                timeout_s=t_s,
+                use_sdk=use_sdk,
             )
-            reply = (interaction.output_text or "").strip()
-        else:
-            inter_resp = _post_json(
-                "https://generativelanguage.googleapis.com/v1beta/interactions",
-                {
-                    "model": "gemini-helium",
-                    "store": False,
-                    "system_instruction": ASSISTANT_SYSTEM_PROMPT + lang_instruction,
-                    "input": prompt,
-                },
-                extra_headers={"Api-Revision": "2026-05-20"},
-            )
-            reply = _extract_rest_interaction_text(inter_resp)
-
-        if reply:
-            return {"reply": reply, "ai_used": True, "model": "gemini-helium", "lang": lang_code}
-        last_error = "Empty response from model"
-    except Exception as exc:
-        last_error = f"{type(exc).__name__}: {str(exc)[:180]}"
+            if reply:
+                out: dict[str, Any] = {
+                    "reply": reply,
+                    "ai_used": True,
+                    "model": model_name,
+                    "lang": lang_code,
+                }
+                if errors:
+                    out["fallback_from"] = errors
+                return out
+            errors.append(f"{model_name}: Empty response")
+        except Exception as exc:
+            errors.append(f"{model_name}: {type(exc).__name__}: {str(exc)[:140]}")
 
     return {
         "reply": _offline_assistant_reply(clean_msg, lang_code),
         "ai_used": False,
         "model": "offline",
         "lang": lang_code,
-        "error_detail": last_error,
+        "error_detail": "; ".join(errors) or "All AI models failed",
     }
