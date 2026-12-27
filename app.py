@@ -888,6 +888,17 @@ def handle_large_file(_err):
     return jsonify({"error": "APK file is larger than the 20 MB static-inspection limit."}), 413
 
 
+@app.errorhandler(Exception)
+def handle_unexpected_error(err):
+    # Ensure /api/* ALWAYS returns valid JSON (never an HTML 500 page)
+    if request.path.startswith("/api/"):
+        code = getattr(err, "code", 500)
+        if not isinstance(code, int):
+            code = 500
+        return jsonify({"error": "Server encountered an unexpected error. Please try again."}), code
+    return err
+
+
 init_db()
 
 if __name__ == "__main__":

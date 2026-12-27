@@ -644,6 +644,19 @@ function renderResult(payload) {
   });
 }
 
+function runLocalAnalysis(type, text, noteText = "On-device rules") {
+  const result = type === "qr" ? localQr(text) : type === "message" ? localMsg(text) : localUrl(text, type);
+  const hit = getDb().find((x) => text.toLowerCase().includes(x.indicator.toLowerCase()));
+  if (hit) {
+    result.score = Math.max(result.score, 88);
+    result.risk_level = "High Risk";
+    result.flags.unshift({ severity: "High", title: "Scam DB match", detail: `${hit.indicator}: ${hit.reason}` });
+    result.summary = `Matches reported item '${hit.indicator}'. ${hit.reason}`;
+  }
+  addHist({ scan_type: type, target_preview: text.slice(0, 140), risk_level: result.risk_level, score: result.score, summary: result.summary });
+  return { type, result, ai: { note: noteText } };
+}
+
 async function analyze(type, content, btn) {
   const text = (content || "").trim();
   if (!text) return toast("Enter something to check first.");
@@ -652,24 +665,32 @@ async function analyze(type, content, btn) {
   try {
     let data;
     if (state.online) {
-      const r = await fetch(apiUrl("/api/analyze"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type, content: text, use_ai: true }),
-      });
-      data = await r.json();
-      if (!r.ok) throw new Error(data.error || "Check failed");
-    } else {
-      const result = type === "qr" ? localQr(text) : type === "message" ? localMsg(text) : localUrl(text, type);
-      const hit = getDb().find((x) => text.toLowerCase().includes(x.indicator.toLowerCase()));
-      if (hit) {
-        result.score = Math.max(result.score, 88);
-        result.risk_level = "High Risk";
-        result.flags.unshift({ severity: "High", title: "Scam DB match", detail: `${hit.indicator}: ${hit.reason}` });
-        result.summary = `Matches reported item '${hit.indicator}'. ${hit.reason}`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 14000);
+      try {
+        const r = await fetch(apiUrl("/api/analyze"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ type, content: text, use_ai: true }),
+          signal: controller.signal,
+        });
+        const ct = r.headers.get("content-type") || "";
+        if (!ct.includes("application/json")) {
+          throw new Error("Server returned non-JSON response");
+        }
+        const parsed = await r.json();
+        if (!r.ok) throw new Error(parsed.error || `Server error (${r.status})`);
+        data = parsed;
+      } catch (netErr) {
+        // Never leave the user stuck on "Checking..." — fall back cleanly to instant local rules
+        const reason = netErr?.name === "AbortError" ? "Server timed out" : "Server busy";
+        data = runLocalAnalysis(type, text, `${reason} — instant rule check shown`);
+        toast("Used instant rule check (AI server slow)");
+      } finally {
+        clearTimeout(timer);
       }
-      data = { type, result, ai: { note: "On-device rules" } };
-      addHist({ scan_type: type, target_preview: text.slice(0, 140), risk_level: result.risk_level, score: result.score, summary: result.summary });
+    } else {
+      data = runLocalAnalysis(type, text, "On-device rules");
     }
     data.raw = text;
     renderResult(data);

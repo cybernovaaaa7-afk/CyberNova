@@ -20,6 +20,7 @@ import os
 import re
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from typing import Any
 
 EXPLANATION_SCHEMA = {
@@ -154,7 +155,7 @@ def _post_json(url: str, payload: dict[str, Any], extra_headers: dict[str, str] 
         headers=headers,
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=25) as resp:
+    with urllib.request.urlopen(req, timeout=8) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
@@ -238,12 +239,11 @@ def enhance_with_gemini(
 
     use_sdk = _has_genai_sdk()
 
-    # 1. Calibrated decision via Gemini Decision 2 (Decisions API, v1beta)
-    try:
+    def _run_decision() -> dict[str, Any]:
         if use_sdk:
             from google import genai
 
-            beta_client = genai.Client(http_options={"api_version": "v1beta"})
+            beta_client = genai.Client(http_options={"api_version": "v1beta", "timeout": 8_000})
             dec = beta_client.decisions.create(
                 model="gemini-decision-2",
                 input=context_summary,
@@ -260,21 +260,13 @@ def enhance_with_gemini(
                 },
             )
             answers = dec_resp.get("answers") or {}
+        return _extract_decision_payload(answers)
 
-        decision_payload = _extract_decision_payload(answers)
-        if decision_payload:
-            ai_info["decisions"] = decision_payload
-            ai_info["models"].append("gemini-decision-2")
-            ai_info["ai_used"] = True
-    except Exception as exc:
-        ai_info["decision_error"] = str(exc)[:180]
-
-    # 2. Plain-language explanation & guidance via Gemini Helium (Interactions API, store=False)
-    try:
+    def _run_explanation() -> dict[str, Any]:
         if use_sdk:
             from google import genai
 
-            client = genai.Client()
+            client = genai.Client(http_options={"timeout": 10_000})
             interaction = client.interactions.create(
                 model="gemini-helium",
                 store=False,
@@ -304,28 +296,48 @@ def enhance_with_gemini(
                 extra_headers={"Api-Revision": "2026-05-20"},
             )
             raw_json = _extract_rest_interaction_text(inter_resp)
+        return json.loads(raw_json)
 
-        parsed = json.loads(raw_json)
-        ai_info["explanation"] = parsed
-        ai_info["models"].append("gemini-helium")
-        ai_info["ai_used"] = True
+    # Run both Gemini models in parallel with strict wall-clock timeouts so Gunicorn never stalls
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_dec = pool.submit(_run_decision)
+        f_exp = pool.submit(_run_explanation)
 
-        merged = _merge_risk(local_result["risk_level"], parsed.get("risk_level"))
-        if db_match and RISK_ORDER[merged] < RISK_ORDER["High Risk"]:
-            merged = "High Risk"
-        local_result["risk_level"] = merged
-        if parsed.get("plain_summary"):
-            local_result["summary"] = parsed["plain_summary"]
-        if parsed.get("next_steps"):
-            local_result["next_steps"] = parsed["next_steps"][:4]
-        for rf in parsed.get("red_flags", [])[:4]:
-            local_result.setdefault("flags", []).append({
-                "severity": "AI",
-                "title": "Gemini AI Insight",
-                "detail": rf,
-            })
-    except Exception as exc:
-        ai_info["explanation_error"] = str(exc)[:180]
+        try:
+            decision_payload = f_dec.result(timeout=10)
+            if decision_payload:
+                ai_info["decisions"] = decision_payload
+                ai_info["models"].append("gemini-decision-2")
+                ai_info["ai_used"] = True
+        except FuturesTimeout:
+            ai_info["decision_error"] = "Timed out"
+        except Exception as exc:
+            ai_info["decision_error"] = str(exc)[:180]
+
+        try:
+            parsed = f_exp.result(timeout=12)
+            ai_info["explanation"] = parsed
+            ai_info["models"].append("gemini-helium")
+            ai_info["ai_used"] = True
+
+            merged = _merge_risk(local_result["risk_level"], parsed.get("risk_level"))
+            if db_match and RISK_ORDER[merged] < RISK_ORDER["High Risk"]:
+                merged = "High Risk"
+            local_result["risk_level"] = merged
+            if parsed.get("plain_summary"):
+                local_result["summary"] = parsed["plain_summary"]
+            if parsed.get("next_steps"):
+                local_result["next_steps"] = parsed["next_steps"][:4]
+            for rf in parsed.get("red_flags", [])[:4]:
+                local_result.setdefault("flags", []).append({
+                    "severity": "AI",
+                    "title": "Gemini AI Insight",
+                    "detail": rf,
+                })
+        except FuturesTimeout:
+            ai_info["explanation_error"] = "Timed out"
+        except Exception as exc:
+            ai_info["explanation_error"] = str(exc)[:180]
 
     dec_prob = (ai_info.get("decisions") or {}).get("scam_probability")
     if dec_prob is not None:
