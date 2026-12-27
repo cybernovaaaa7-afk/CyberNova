@@ -1,0 +1,343 @@
+"""
+CYBER NOVA — Gemini API integration.
+
+Supports BOTH:
+1. Official `google-genai>=3.8.0` SDK (on Python 3.11+), AND
+2. Direct Gemini REST API via stdlib `urllib.request` (on Python 3.9 / 3.10 where the SDK
+   cannot be installed), calling the exact same endpoints:
+   - Decisions API: `POST /v1beta/decisions` (`gemini-decision-2`, 0 output tokens)
+   - Interactions API: `POST /v1beta/interactions` (`gemini-helium`, `store=False`, JSON schema)
+
+Privacy safeguard:
+- Sets `store=False` so user-submitted content is not retained server-side.
+- Redacts long card/Aadhaar-like digit strings and explicit OTP codes before calling Gemini.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import urllib.error
+import urllib.request
+from typing import Any
+
+EXPLANATION_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "risk_level": {
+            "type": "string",
+            "enum": ["Safe", "Suspicious", "High Risk", "Unknown"],
+            "description": "Overall risk rating for an everyday non-technical user.",
+        },
+        "plain_summary": {
+            "type": "string",
+            "description": "1-2 short, calm, plain-language sentences explaining the result.",
+        },
+        "red_flags": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Up to 5 concise warning signs or reasons (empty if none).",
+        },
+        "next_steps": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "2-4 practical safety steps for an everyday user in India (mention helpline 1930 / cybercrime.gov.in if High Risk).",
+        },
+    },
+    "required": ["risk_level", "plain_summary", "red_flags", "next_steps"],
+}
+
+RISK_ORDER = {"Unknown": 0, "Safe": 1, "Suspicious": 2, "High Risk": 3}
+
+SYSTEM_PROMPT = (
+    "You are CYBER NOVA, a calm, beginner-friendly cybersecurity safety assistant for everyday users in India. "
+    "Analyze the submission conservatively. Never claim a scan guarantees safety. "
+    "Use 'Unknown' if evidence is genuinely insufficient. Keep every sentence short, clear, and free of jargon. "
+    "For High Risk threats, include calling India's helpline 1930 and reporting at cybercrime.gov.in."
+)
+
+DECISION_QUESTIONS = {
+    "is_scam": {
+        "type": "noul",
+        "instructions": (
+            "Is this submission likely a phishing attempt, scam, payment trap, "
+            "malware lure, or deceptive cyber threat targeting everyday users?"
+        ),
+    },
+    "threat_category": {
+        "type": "choice",
+        "instructions": "Which threat category best describes this submission?",
+        "criteria": {
+            "phishing": "Fake login, banking, KYC, OTP, or brand impersonation attempt.",
+            "payment_scam": "Deceptive UPI collect request, fake cashback, refund, or QR payment trap.",
+            "malware_apk": "Untrusted APK, remote-access app, or risky file download lure.",
+            "social_engineering": "Urgency, impersonation, wedding invite, job/lottery lure, or fear tactic.",
+            "safe_content": "Ordinary legitimate communication or clearly benign link.",
+            "insufficient_info": "Too little context or ambiguous input to classify reliably.",
+        },
+    },
+    "risk_score": {
+        "type": "score",
+        "instructions": "Rate the cyber-safety risk severity for a non-technical user.",
+        "criteria": [
+            "Low risk: benign everyday content with no warning signs.",
+            "Suspicious: unverified link, urgency, or minor red flags.",
+            "High risk: strong phishing, payment trap, malware, or OTP/credential theft signals.",
+        ],
+    },
+}
+
+
+def redact_sensitive_numbers(text: str) -> str:
+    """Mask OTP-like codes and 12-16 digit Aadhaar/card numbers before sending to AI."""
+    redacted = re.sub(
+        r"(?i)\b(otp|pin|cvv|passcode|code)\s*(?:is|:|-)?\s*(\d{4,8})\b",
+        r"\1 [REDACTED]",
+        text,
+    )
+    redacted = re.sub(r"\b(?:\d[ -]?){12,16}\b", "[REDACTED_NUMBER]", redacted)
+    return redacted
+
+
+def _api_key() -> str:
+    return os.getenv("GEMINI_API_KEY", "").strip()
+
+
+def is_gemini_configured() -> bool:
+    key = _api_key()
+    return bool(key) and key != "your_gemini_api_key_here"
+
+
+def _has_genai_sdk() -> bool:
+    try:
+        from google import genai  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+def get_gemini_status() -> dict[str, Any]:
+    configured = is_gemini_configured()
+    sdk_installed = _has_genai_sdk()
+    return {
+        "configured": configured,
+        "api_key_present": configured,
+        "sdk_installed": sdk_installed,
+        "transport": "google-genai SDK" if sdk_installed else "REST API (Python 3.9 compatible)",
+        "explanation_model": "gemini-helium",
+        "decision_model": "gemini-decision-2",
+    }
+
+
+def _merge_risk(local_level: str, ai_level: str | None) -> str:
+    if not ai_level or ai_level not in RISK_ORDER:
+        return local_level
+    if RISK_ORDER[local_level] >= RISK_ORDER[ai_level]:
+        return local_level
+    return ai_level
+
+
+def _post_json(url: str, payload: dict[str, Any], extra_headers: dict[str, str] | None = None) -> dict[str, Any]:
+    headers = {
+        "x-goog-api-key": _api_key(),
+        "Content-Type": "application/json",
+    }
+    if extra_headers:
+        headers.update(extra_headers)
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=25) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _extract_decision_payload(answers: dict[str, Any]) -> dict[str, Any]:
+    decision_payload: dict[str, Any] = {}
+
+    is_scam = answers.get("is_scam")
+    if is_scam is not None:
+        noul = is_scam["noul"] if isinstance(is_scam, dict) else is_scam.noul
+        conf = is_scam["confidence"] if isinstance(is_scam, dict) else is_scam.confidence
+        decision_payload["scam_probability"] = round(float(noul), 3)
+        decision_payload["scam_confidence"] = round(float(conf), 3)
+
+    cat = answers.get("threat_category")
+    if cat is not None:
+        choice = cat["choice"] if isinstance(cat, dict) else cat.choice
+        conf = cat["confidence"] if isinstance(cat, dict) else cat.confidence
+        decision_payload["threat_category"] = choice
+        decision_payload["category_confidence"] = round(float(conf), 3)
+
+    score_ans = answers.get("risk_score")
+    if score_ans is not None:
+        score = score_ans["score"] if isinstance(score_ans, dict) else score_ans.score
+        conf = score_ans["confidence"] if isinstance(score_ans, dict) else score_ans.confidence
+        probs = dict((score_ans["probabilities"] if isinstance(score_ans, dict) else score_ans.probabilities) or {})
+        top_prob = max(probs.values()) if probs else 0.0
+        decision_payload["severity_score"] = round(float(score), 2)
+        decision_payload["severity_max"] = 2
+        decision_payload["severity_confidence"] = round(float(conf), 3)
+        decision_payload["severity_top_probability"] = round(float(top_prob), 3)
+
+    return decision_payload
+
+
+def _extract_rest_interaction_text(resp: dict[str, Any]) -> str:
+    texts: list[str] = []
+    for step in resp.get("steps") or []:
+        if step.get("type") == "model_output":
+            for item in step.get("content") or []:
+                if item.get("type") == "text" and item.get("text"):
+                    texts.append(item["text"])
+    return "\n".join(texts).strip()
+
+
+def enhance_with_gemini(
+    scan_type: str,
+    user_input: str,
+    local_result: dict[str, Any],
+    db_match: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """
+    Optionally enrich a local rule-based analysis with Gemini Decision 2 + Gemini Helium.
+    Returns a metadata dict (never raises) so the app stays reliable offline or without a key.
+    """
+    if not is_gemini_configured():
+        return {
+            "ai_used": False,
+            "mode": "rules_only",
+            "note": "Running local rule-based checks. Add GEMINI_API_KEY to .env for Gemini AI analysis.",
+        }
+
+    sanitized_input = redact_sensitive_numbers((user_input or "")[:2500])
+    local_flags = [f"{f['severity']}: {f['title']}" for f in local_result.get("flags", [])[:8]]
+
+    context_summary = (
+        f"Scan type: {scan_type}\n"
+        f"Local rule rating: {local_result.get('risk_level')} (score {local_result.get('score')}/100)\n"
+        f"Local flags: {', '.join(local_flags) if local_flags else 'None'}\n"
+        f"Known Scam DB match: {'YES — ' + str(db_match.get('reason')) if db_match else 'No'}\n"
+        f"Extracted details: {json.dumps(local_result.get('extracted', {}), ensure_ascii=False)[:800]}\n"
+        f"User submission (privacy-redacted):\n{sanitized_input}"
+    )
+
+    ai_info: dict[str, Any] = {
+        "ai_used": False,
+        "mode": "rules_only",
+        "models": [],
+        "decisions": None,
+        "explanation": None,
+    }
+
+    use_sdk = _has_genai_sdk()
+
+    # 1. Calibrated decision via Gemini Decision 2 (Decisions API, v1beta)
+    try:
+        if use_sdk:
+            from google import genai
+
+            beta_client = genai.Client(http_options={"api_version": "v1beta"})
+            dec = beta_client.decisions.create(
+                model="gemini-decision-2",
+                input=context_summary,
+                questions=DECISION_QUESTIONS,
+            )
+            answers = dec.answers or {}
+        else:
+            dec_resp = _post_json(
+                "https://generativelanguage.googleapis.com/v1beta/decisions",
+                {
+                    "model": "gemini-decision-2",
+                    "input": context_summary,
+                    "questions": DECISION_QUESTIONS,
+                },
+            )
+            answers = dec_resp.get("answers") or {}
+
+        decision_payload = _extract_decision_payload(answers)
+        if decision_payload:
+            ai_info["decisions"] = decision_payload
+            ai_info["models"].append("gemini-decision-2")
+            ai_info["ai_used"] = True
+    except Exception as exc:
+        ai_info["decision_error"] = str(exc)[:180]
+
+    # 2. Plain-language explanation & guidance via Gemini Helium (Interactions API, store=False)
+    try:
+        if use_sdk:
+            from google import genai
+
+            client = genai.Client()
+            interaction = client.interactions.create(
+                model="gemini-helium",
+                store=False,
+                system_instruction=SYSTEM_PROMPT,
+                input=context_summary,
+                response_format={
+                    "type": "text",
+                    "mime_type": "application/json",
+                    "schema": EXPLANATION_SCHEMA,
+                },
+            )
+            raw_json = interaction.output_text
+        else:
+            inter_resp = _post_json(
+                "https://generativelanguage.googleapis.com/v1beta/interactions",
+                {
+                    "model": "gemini-helium",
+                    "store": False,
+                    "system_instruction": SYSTEM_PROMPT,
+                    "input": context_summary,
+                    "response_format": {
+                        "type": "text",
+                        "mime_type": "application/json",
+                        "schema": EXPLANATION_SCHEMA,
+                    },
+                },
+                extra_headers={"Api-Revision": "2026-05-20"},
+            )
+            raw_json = _extract_rest_interaction_text(inter_resp)
+
+        parsed = json.loads(raw_json)
+        ai_info["explanation"] = parsed
+        ai_info["models"].append("gemini-helium")
+        ai_info["ai_used"] = True
+
+        merged = _merge_risk(local_result["risk_level"], parsed.get("risk_level"))
+        if db_match and RISK_ORDER[merged] < RISK_ORDER["High Risk"]:
+            merged = "High Risk"
+        local_result["risk_level"] = merged
+        if parsed.get("plain_summary"):
+            local_result["summary"] = parsed["plain_summary"]
+        if parsed.get("next_steps"):
+            local_result["next_steps"] = parsed["next_steps"][:4]
+        for rf in parsed.get("red_flags", [])[:4]:
+            local_result.setdefault("flags", []).append({
+                "severity": "AI",
+                "title": "Gemini AI Insight",
+                "detail": rf,
+            })
+    except Exception as exc:
+        ai_info["explanation_error"] = str(exc)[:180]
+
+    dec_prob = (ai_info.get("decisions") or {}).get("scam_probability")
+    if dec_prob is not None:
+        ai_score = int(round(dec_prob * 100))
+        local_result["score"] = max(local_result.get("score", 0), ai_score)
+        if dec_prob >= 0.78 and not db_match:
+            local_result["risk_level"] = _merge_risk(local_result["risk_level"], "High Risk")
+        elif dec_prob >= 0.45 and not db_match:
+            local_result["risk_level"] = _merge_risk(local_result["risk_level"], "Suspicious")
+
+    if ai_info["ai_used"]:
+        ai_info["mode"] = "gemini_plus_rules"
+        via = "SDK" if use_sdk else "REST"
+        ai_info["note"] = f"Enhanced with {', '.join(ai_info['models'])} ({via}, store=False)."
+    else:
+        ai_info["note"] = "Gemini API call failed; fell back to local rule-based analysis."
+
+    return ai_info
