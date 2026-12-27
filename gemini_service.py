@@ -262,7 +262,7 @@ def enhance_with_gemini(
         if use_sdk:
             from google import genai
 
-            beta_client = genai.Client(http_options={"api_version": "v1beta", "timeout": 8_000})
+            beta_client = genai.Client(http_options={"api_version": "v1beta", "timeout": 8_000, "retry_options": {"attempts": 1}})
             dec = beta_client.decisions.create(
                 model="gemini-decision-2",
                 input=context_summary,
@@ -285,12 +285,14 @@ def enhance_with_gemini(
         if use_sdk:
             from google import genai
 
-            client = genai.Client(http_options={"timeout": 10_000})
+            client = genai.Client(http_options={"timeout": 10_000, "retry_options": {"attempts": 1}})
             interaction = client.interactions.create(
                 model="gemini-helium",
                 store=False,
                 system_instruction=SYSTEM_PROMPT + lang_instruction,
                 input=context_summary,
+                timeout=10.0,
+                automatic_continuation=False,
                 response_format={
                     "type": "text",
                     "mime_type": "application/json",
@@ -476,16 +478,19 @@ def chat_with_assistant(
     prompt = "\n".join(convo_lines)
 
     use_sdk = _has_genai_sdk()
+    last_error = ""
     try:
         if use_sdk:
             from google import genai
 
-            client = genai.Client(http_options={"timeout": 12_000})
+            client = genai.Client(http_options={"timeout": 12_000, "retry_options": {"attempts": 1}})
             interaction = client.interactions.create(
                 model="gemini-helium",
                 store=False,
                 system_instruction=ASSISTANT_SYSTEM_PROMPT + lang_instruction,
                 input=prompt,
+                timeout=12.0,
+                automatic_continuation=False,
             )
             reply = (interaction.output_text or "").strip()
         else:
@@ -503,7 +508,14 @@ def chat_with_assistant(
 
         if reply:
             return {"reply": reply, "ai_used": True, "model": "gemini-helium", "lang": lang_code}
-    except Exception:
-        pass
+        last_error = "Empty response from model"
+    except Exception as exc:
+        last_error = f"{type(exc).__name__}: {str(exc)[:180]}"
 
-    return {"reply": _offline_assistant_reply(clean_msg, lang_code), "ai_used": False, "model": "offline", "lang": lang_code}
+    return {
+        "reply": _offline_assistant_reply(clean_msg, lang_code),
+        "ai_used": False,
+        "model": "offline",
+        "lang": lang_code,
+        "error_detail": last_error,
+    }

@@ -840,6 +840,24 @@ def api_assistant_chat():
     return jsonify(resp)
 
 
+@app.route("/api/assistant/ping", methods=["GET"])
+def api_assistant_ping():
+    """Diagnostic check verifying live Gemini AI latency and any sanitized error."""
+    if not _check_rate_limit("assistant_ping", limit=6, window_sec=60):
+        return _rate_limited_response()
+    t0 = time.monotonic()
+    resp = chat_with_assistant("Say hi in 3 words.", history=[], lang="en")
+    ms = int((time.monotonic() - t0) * 1000)
+    return jsonify(
+        {
+            "ok": bool(resp.get("ai_used")),
+            "model": resp.get("model"),
+            "latency_ms": ms,
+            "error_detail": resp.get("error_detail"),
+        }
+    )
+
+
 @app.route("/api/scam-db", methods=["GET"])
 def api_scam_db_list():
     q = (request.args.get("q") or "").strip().lower()
