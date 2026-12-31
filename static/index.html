@@ -35,6 +35,9 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <!-- New Year 2027 Interactive Fireworks & Starfield Layer -->
+  <canvas id="nyCanvas" class="ny-canvas" aria-hidden="true"></canvas>
+
   <!-- Splash Screen -->
   <div class="splash" id="splashScreen" aria-hidden="true">
     <div class="splash-mark">
@@ -44,6 +47,7 @@
       </svg>
     </div>
     <div class="splash-word">CYBER NOVA</div>
+    <div class="splash-ny-tag" id="splashNyTag">HAPPY NEW YEAR &middot; 2027</div>
     <div class="splash-line"><div class="splash-fill"></div></div>
   </div>
 
@@ -51,6 +55,7 @@
   <div class="auth-gate" id="authGate" role="dialog" aria-modal="true" aria-labelledby="authHeading">
     <div class="auth-card">
       <div class="auth-head">
+        <div class="ny-pill ny-auth-pill">✦ Happy New Year 2027</div>
         <div class="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
@@ -118,10 +123,11 @@
 
       <div class="auth-foot">
         <span id="authModeHint">Ready to sign in</span>
-        <div class="theme-seg" style="width:132px">
-          <button type="button" class="active" data-theme-set="auto">Auto</button>
+        <div class="theme-seg theme-seg-4" style="width:176px">
+          <button type="button" data-theme-set="auto">Auto</button>
           <button type="button" data-theme-set="light">Light</button>
           <button type="button" data-theme-set="dark">Dark</button>
+          <button type="button" data-theme-set="newyear" title="Happy New Year 2027 theme">2027</button>
         </div>
       </div>
     </div>
@@ -215,10 +221,11 @@
           <button type="button" data-lang-set="te">తెలుగు</button>
         </div>
 
-        <div class="theme-seg" role="group" aria-label="Theme">
-          <button type="button" class="active" data-theme-set="auto">Auto</button>
+        <div class="theme-seg theme-seg-4" role="group" aria-label="Theme">
+          <button type="button" data-theme-set="auto">Auto</button>
           <button type="button" data-theme-set="light">Light</button>
           <button type="button" data-theme-set="dark">Dark</button>
+          <button type="button" data-theme-set="newyear" title="Happy New Year 2027 theme">2027</button>
         </div>
 
         <div class="status-line">
@@ -249,6 +256,31 @@
       <div class="page">
         <!-- HOME (Clean Dashboard + Helpline) -->
         <section class="panel active" id="tab-dashboard">
+          <!-- New Year 2027 Celebration Banner (shown only in 2027 theme) -->
+          <div class="ny-banner" id="nyBanner" role="region" aria-label="New Year 2027 Celebration">
+            <div class="ny-banner-left">
+              <div class="ny-badge">✦ 2027</div>
+              <div class="ny-copy">
+                <div class="ny-title" id="nyBannerTitle">Counting down to 2027</div>
+                <div class="ny-sub" id="nyBannerSub">Wishing you a safe, bright &amp; scam-free New Year</div>
+              </div>
+            </div>
+            <div class="ny-banner-right">
+              <div class="ny-countdown" id="nyCountdown" aria-live="off">
+                <div class="ny-unit"><span id="nyHours">00</span><small>HRS</small></div>
+                <span class="ny-colon">:</span>
+                <div class="ny-unit"><span id="nyMins">00</span><small>MIN</small></div>
+                <span class="ny-colon">:</span>
+                <div class="ny-unit"><span id="nySecs">00</span><small>SEC</small></div>
+              </div>
+              <button type="button" class="ny-celebrate-btn" id="nyCelebrateBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8"/></svg>
+                Celebrate
+              </button>
+              <button type="button" class="ny-dismiss" id="nyDismissBtn" aria-label="Hide New Year banner">&times;</button>
+            </div>
+          </div>
+
           <div class="hero-greeting">
             <h2 id="greetingTitle">Welcome back</h2>
             <p>Check any link, QR code, message, or APK before you act.</p>

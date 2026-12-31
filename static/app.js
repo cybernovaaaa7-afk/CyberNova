@@ -15,6 +15,8 @@ const LS_HIST_PREFIX = "cyber_nova_history_v2:";
 const LS_CHAT_PREFIX = "cyber_nova_chat_v1:";
 const LS_DB = "cyber_nova_scamdb_v1";
 const LS_THEME = "cyber_nova_theme_v1";
+const LS_THEME_NY = "cyber_nova_theme_ny2027_seen_v1";
+const LS_NY_BANNER_DISMISSED = "cyber_nova_ny2027_banner_hidden";
 const LS_LANG = "cyber_nova_lang_v1";
 const LS_API = "cyber_nova_api_base_v1";
 const LS_TOKEN = "cyber_nova_auth_token_v1";
@@ -169,12 +171,315 @@ function authHeaders(extra = {}) {
   return { ...extra };
 }
 
-// ---------- Theme ----------
+// ---------- Theme (Auto / Light / Dark / New Year 2027) ----------
+let nyEngine = null;
+
+function isNewYearWindow() {
+  const now = Date.now();
+  const start = new Date("2026-12-30T00:00:00+05:30").getTime();
+  const end = new Date("2027-01-07T00:00:00+05:30").getTime();
+  return now >= start && now <= end;
+}
+
+function resolveInitialTheme() {
+  // Show the New Year 2027 surprise automatically once during the celebration window
+  if (isNewYearWindow() && !localStorage.getItem(LS_THEME_NY)) {
+    localStorage.setItem(LS_THEME_NY, "1");
+    return "newyear";
+  }
+  const saved = localStorage.getItem(LS_THEME);
+  if (["auto", "light", "dark", "newyear"].includes(saved)) return saved;
+  return isNewYearWindow() ? "newyear" : "auto";
+}
+
 function applyTheme(mode) {
-  const v = ["auto", "light", "dark"].includes(mode) ? mode : "auto";
+  const v = ["auto", "light", "dark", "newyear"].includes(mode) ? mode : "auto";
   document.documentElement.setAttribute("data-theme", v);
   localStorage.setItem(LS_THEME, v);
   $$("[data-theme-set]").forEach((b) => b.classList.toggle("active", b.dataset.themeSet === v));
+  if (nyEngine) {
+    if (v === "newyear") nyEngine.start();
+    else nyEngine.stop();
+  }
+}
+
+// ---------- New Year 2027 Fireworks, Starfield & Countdown ----------
+function initNewYear2027() {
+  const canvas = $("#nyCanvas");
+  const banner = $("#nyBanner");
+  const cdWrap = $("#nyCountdown");
+  const bTitle = $("#nyBannerTitle");
+  const bSub = $("#nyBannerSub");
+  const elH = $("#nyHours");
+  const elM = $("#nyMins");
+  const elS = $("#nySecs");
+  const celebrateBtn = $("#nyCelebrateBtn");
+  const dismissBtn = $("#nyDismissBtn");
+  const splashTag = $("#splashNyTag");
+  const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+
+  const targetMs = new Date(2027, 0, 1, 0, 0, 0).getTime();
+  let firedMidnightSalvo = false;
+
+  function pad2(n) { return String(Math.max(0, Math.floor(n))).padStart(2, "0"); }
+
+  function updateCountdown() {
+    const diff = targetMs - Date.now();
+    if (diff <= 0) {
+      if (bTitle) bTitle.textContent = "Happy New Year 2027!";
+      if (bSub) bSub.textContent = "Here's to a bright, safe & scam-free year ahead";
+      if (splashTag) splashTag.textContent = "HAPPY NEW YEAR · 2027";
+      if (cdWrap) cdWrap.classList.add("hidden");
+      if (!firedMidnightSalvo && document.documentElement.getAttribute("data-theme") === "newyear") {
+        firedMidnightSalvo = true;
+        launchSalvo(7);
+      }
+      return;
+    }
+    const hrs = Math.floor(diff / 3600000);
+    const mins = Math.floor((diff % 3600000) / 60000);
+    const secs = Math.floor((diff % 60000) / 1000);
+    if (elH) elH.textContent = pad2(hrs);
+    if (elM) elM.textContent = pad2(mins);
+    if (elS) elS.textContent = pad2(secs);
+    if (bTitle) bTitle.textContent = hrs >= 24 ? "New Year 2027 Edition" : "Counting down to 2027";
+  }
+
+  let cdTimer = null;
+
+  // Canvas Fireworks & Starfield Engine (zero external dependencies, HiDPI crisp)
+  const ctx = canvas ? canvas.getContext("2d") : null;
+  let w = 0, h = 0, dpr = 1;
+  let running = false, rafId = 0, autoTimer = 0;
+  let stars = [], dust = [], rockets = [], sparks = [];
+
+  const PALETTES = [
+    ["#fff6d6", "#f5c96b", "#e39f2c"], // Champagne Gold
+    ["#ffffff", "#ffe6b3", "#f472b6"], // Rose Gold
+    ["#f0f9ff", "#93c5fd", "#60a5fa"], // Midnight Sapphire
+    ["#faf5ff", "#e9d5ff", "#c084fc"], // Aurora Violet
+    ["#fffbeb", "#fde68a", "#fb923c"], // Amber Starlight
+  ];
+
+  function resize() {
+    if (!canvas || !ctx) return;
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    w = window.innerWidth;
+    h = window.innerHeight;
+    canvas.width = Math.floor(w * dpr);
+    canvas.height = Math.floor(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const starCount = Math.min(95, Math.max(40, Math.floor((w * h) / 14000)));
+    stars = Array.from({ length: starCount }, () => ({
+      x: Math.random() * w,
+      y: Math.random() * h,
+      r: 0.6 + Math.random() * 1.4,
+      phase: Math.random() * Math.PI * 2,
+      speed: 0.012 + Math.random() * 0.025,
+      gold: Math.random() < 0.35,
+    }));
+    const dustCount = Math.min(28, Math.max(12, Math.floor(w / 48)));
+    dust = Array.from({ length: dustCount }, () => ({
+      x: Math.random() * w,
+      y: Math.random() * h,
+      r: 0.9 + Math.random() * 1.6,
+      vx: (Math.random() - 0.5) * 0.18,
+      vy: -0.15 - Math.random() * 0.25,
+      a: 0.15 + Math.random() * 0.28,
+    }));
+  }
+
+  function spawnRocket(targetX, targetY) {
+    if (!w || !h || reduceMotion) return;
+    const x = typeof targetX === "number" ? targetX + (Math.random() - 0.5) * 40 : w * (0.12 + Math.random() * 0.76);
+    const ty = typeof targetY === "number" ? targetY : h * (0.12 + Math.random() * 0.34);
+    const pal = PALETTES[Math.floor(Math.random() * PALETTES.length)];
+    rockets.push({
+      x,
+      y: h + 12,
+      tx: x + (Math.random() - 0.5) * 60,
+      ty,
+      vx: ((typeof targetX === "number" ? targetX : x) - x) * 0.02 + (Math.random() - 0.5) * 1.1,
+      vy: -Math.max(7.5, Math.min(13.5, (h - ty) * 0.018 + 3.2)),
+      pal,
+      trail: [],
+    });
+  }
+
+  function burst(x, y, pal) {
+    const isRing = Math.random() < 0.28;
+    const count = isRing ? 44 : 58 + Math.floor(Math.random() * 26);
+    for (let i = 0; i < count; i++) {
+      const ang = isRing ? (i / count) * Math.PI * 2 : Math.random() * Math.PI * 2;
+      const spd = isRing ? 2.8 + Math.random() * 0.6 : 1.0 + Math.random() * 4.4;
+      sparks.push({
+        x, y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd,
+        color: pal[Math.floor(Math.random() * pal.length)],
+        life: 1,
+        decay: 0.011 + Math.random() * 0.012,
+        r: 1.1 + Math.random() * 1.7,
+        twinkle: Math.random() < 0.45,
+      });
+    }
+    // Inner glowing core flash
+    for (let i = 0; i < 10; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 0.3 + Math.random() * 1.2;
+      sparks.push({
+        x, y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd,
+        color: "#ffffff",
+        life: 0.85,
+        decay: 0.032,
+        r: 1.8,
+        twinkle: false,
+      });
+    }
+  }
+
+  function launchSalvo(count = 6) {
+    if (!running) return;
+    for (let i = 0; i < count; i++) {
+      setTimeout(() => {
+        if (!running) return;
+        spawnRocket(w * (0.12 + (i / Math.max(1, count - 1)) * 0.76), h * (0.14 + Math.random() * 0.28));
+      }, i * 190);
+    }
+  }
+
+  function tick() {
+    if (!running || !ctx) return;
+    rafId = requestAnimationFrame(tick);
+    if (document.hidden) return;
+
+    ctx.clearRect(0, 0, w, h);
+
+    // Twinkling stars
+    for (const s of stars) {
+      s.phase += s.speed;
+      const a = 0.22 + 0.55 * (0.5 + 0.5 * Math.sin(s.phase));
+      ctx.fillStyle = s.gold ? `rgba(255, 224, 140, ${a.toFixed(3)})` : `rgba(255, 255, 255, ${a.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Floating champagne dust motes
+    for (const d of dust) {
+      d.x += d.vx;
+      d.y += d.vy;
+      if (d.y < -6) { d.y = h + 6; d.x = Math.random() * w; }
+      if (d.x < -6) d.x = w + 6;
+      if (d.x > w + 6) d.x = -6;
+      ctx.fillStyle = `rgba(245, 208, 122, ${d.a})`;
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Rockets
+    for (let i = rockets.length - 1; i >= 0; i--) {
+      const r = rockets[i];
+      r.trail.push({ x: r.x, y: r.y });
+      if (r.trail.length > 9) r.trail.shift();
+      r.x += r.vx;
+      r.y += r.vy;
+      r.vy += 0.08;
+
+      for (let t = 0; t < r.trail.length; t++) {
+        const pt = r.trail[t];
+        const a = (t / r.trail.length) * 0.65;
+        ctx.fillStyle = `rgba(255, 232, 163, ${a.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 1.0 + (t / r.trail.length) * 1.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = "#fff8dc";
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (r.y <= r.ty || r.vy >= -0.8) {
+        burst(r.x, r.y, r.pal);
+        rockets.splice(i, 1);
+      }
+    }
+
+    // Sparks
+    ctx.globalCompositeOperation = "lighter";
+    for (let i = sparks.length - 1; i >= 0; i--) {
+      const sp = sparks[i];
+      sp.x += sp.vx;
+      sp.y += sp.vy;
+      sp.vx *= 0.972;
+      sp.vy = sp.vy * 0.972 + 0.045;
+      sp.life -= sp.decay;
+      if (sp.life <= 0) {
+        sparks.splice(i, 1);
+        continue;
+      }
+      const flicker = sp.twinkle && Math.random() < 0.25 ? 0.35 : 1;
+      ctx.globalAlpha = Math.max(0, sp.life * flicker);
+      ctx.fillStyle = sp.color;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, sp.r * Math.max(0.35, sp.life), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = "source-over";
+  }
+
+  function start() {
+    if (banner && sessionStorage.getItem(LS_NY_BANNER_DISMISSED) !== "1") {
+      banner.classList.remove("hidden");
+    }
+    updateCountdown();
+    if (!cdTimer) cdTimer = setInterval(updateCountdown, 1000);
+    if (!ctx || reduceMotion || running) return;
+    running = true;
+    resize();
+    // Welcome salvo right on entry!
+    setTimeout(() => launchSalvo(3), 500);
+    autoTimer = setInterval(() => {
+      if (!document.hidden && rockets.length < 3 && sparks.length < 260) {
+        spawnRocket();
+      }
+    }, 3200);
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function stop() {
+    running = false;
+    cancelAnimationFrame(rafId);
+    clearInterval(autoTimer);
+    clearInterval(cdTimer);
+    cdTimer = null;
+    rockets = [];
+    sparks = [];
+    if (ctx) ctx.clearRect(0, 0, w, h);
+  }
+
+  window.addEventListener("resize", () => { if (running) resize(); });
+
+  // Tap / click anywhere on empty space to launch a firework right there!
+  document.addEventListener("pointerdown", (e) => {
+    if (!running || e.target.closest("button, a, input, textarea, select, label, .card, .hero-scan-card, .auth-card")) return;
+    spawnRocket(e.clientX, Math.min(e.clientY, h * 0.58));
+  });
+
+  celebrateBtn?.addEventListener("click", () => {
+    launchSalvo(7);
+    toast("Happy New Year 2027! Stay safe online.");
+  });
+  dismissBtn?.addEventListener("click", () => {
+    sessionStorage.setItem(LS_NY_BANNER_DISMISSED, "1");
+    banner?.classList.add("hidden");
+  });
+
+  nyEngine = { start, stop, launchSalvo };
 }
 
 // ---------- Navigation ----------
@@ -1203,7 +1508,8 @@ window.cyberNovaHandleSharedText = function (rawText) {
   analyze(mode, txt, null);
 };
 
-applyTheme(localStorage.getItem(LS_THEME) || "auto");
+initNewYear2027();
+applyTheme(resolveInitialTheme());
 applyLang(state.lang);
 init();
 (async () => {
