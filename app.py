@@ -40,13 +40,24 @@ from analyzer import (
     extract_urls,
     normalize_url_key,
 )
-from gemini_service import chat_with_assistant, enhance_with_gemini, get_gemini_status
+from gemini_service import (
+    analyze_image_with_gemini,
+    chat_with_assistant,
+    enhance_with_gemini,
+    get_gemini_status,
+)
 
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = BASE_DIR / "cyber_nova.db"
 DOWNLOADS_DIR = BASE_DIR / "downloads"
 DOWNLOADS_DIR.mkdir(exist_ok=True)
 MAX_APK_BYTES = 20 * 1024 * 1024  # 20 MB cap for safe in-memory static inspection
+MAX_IMAGE_BYTES = 6 * 1024 * 1024  # 6 MB cap for in-memory screenshot inspection
+ALLOWED_IMAGE_TYPES = {
+    "image/png": b"\x89PNG",
+    "image/jpeg": b"\xff\xd8\xff",
+    "image/webp": b"RIFF",
+}
 
 app = Flask(__name__, static_folder="static", static_url_path="")
 app.config["MAX_CONTENT_LENGTH"] = MAX_APK_BYTES
@@ -793,6 +804,53 @@ def api_analyze_apk():
     )
 
 
+@app.route("/api/analyze/image", methods=["POST"])
+def api_analyze_image():
+    if not _check_rate_limit("analyze_image", limit=15, window_sec=60):
+        return _rate_limited_response()
+    if "file" not in request.files:
+        return jsonify({"error": "No screenshot or image uploaded."}), 400
+    uploaded = request.files["file"]
+    filename = os.path.basename((uploaded.filename or "screenshot.png").replace("\\", "/")) or "screenshot.png"
+    mime_type = (uploaded.mimetype or "image/png").strip().lower()
+    if mime_type == "image/jpg":
+        mime_type = "image/jpeg"
+    if mime_type not in ALLOWED_IMAGE_TYPES:
+        return jsonify({"error": "Unsupported image type. Upload a PNG, JPG, or WebP screenshot."}), 400
+
+    data = uploaded.read(MAX_IMAGE_BYTES + 1)
+    if not data:
+        return jsonify({"error": "Uploaded image is empty."}), 400
+    if len(data) > MAX_IMAGE_BYTES:
+        return jsonify({"error": "Image exceeds the 6 MB safety limit."}), 413
+    magic = ALLOWED_IMAGE_TYPES[mime_type]
+    if not data.startswith(magic):
+        return jsonify({"error": "File contents do not match a valid PNG, JPG, or WebP image."}), 400
+
+    note = str(request.form.get("note", "")).strip()[:600]
+    lang = str(request.form.get("lang", "en")).strip().lower()[:2]
+    result, ai_info = analyze_image_with_gemini(data, mime_type, filename=filename, user_note=note, lang=lang)
+
+    user = _current_user()
+    scan_id = save_scan(
+        "image",
+        f"{filename} ({round(len(data) / 1024, 1)} KB)",
+        result,
+        ai_info,
+        user_id=user["id"] if user else None,
+    )
+    return jsonify(
+        {
+            "id": scan_id,
+            "type": "image",
+            "result": result,
+            "scam_db_match": None,
+            "ai": ai_info,
+            "disclaimer": "Visual AI check only — CYBER NOVA does not save uploaded screenshots and 'Safe' does not guarantee harmless.",
+        }
+    )
+
+
 @app.route("/api/history", methods=["GET"])
 def api_history():
     user = _current_user()
@@ -832,11 +890,12 @@ def api_assistant_chat():
     message = str(payload.get("message", "")).strip()
     history = payload.get("history") if isinstance(payload.get("history"), list) else []
     lang = str(payload.get("lang", "en")).strip().lower()[:2]
+    last_scan = payload.get("last_scan") if isinstance(payload.get("last_scan"), dict) else None
     if not message:
         return jsonify({"error": "Please type a question for the AI assistant."}), 400
     if len(message) > 2000:
         return jsonify({"error": "Message is too long (max 2,000 characters)."}), 400
-    resp = chat_with_assistant(message, history=history, lang=lang)
+    resp = chat_with_assistant(message, history=history, lang=lang, last_scan=last_scan)
     return jsonify(resp)
 
 

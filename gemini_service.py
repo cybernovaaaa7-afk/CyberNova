@@ -15,6 +15,7 @@ Privacy safeguard:
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -31,14 +32,18 @@ EXPLANATION_SCHEMA = {
             "enum": ["Safe", "Suspicious", "High Risk", "Unknown"],
             "description": "Overall risk rating for an everyday non-technical user.",
         },
+        "threat_type": {
+            "type": "string",
+            "description": "Short 2-4 word label such as 'UPI Collect Trap', 'Fake Bank KYC', 'Digital Arrest Scam', 'Lookalike Brand Site', 'Malicious APK', 'Job/Task Scam', 'Fake Delivery Fee', or 'Ordinary Content'.",
+        },
         "plain_summary": {
             "type": "string",
-            "description": "1-2 short, calm, plain-language sentences explaining the result.",
+            "description": "1-2 short, calm, plain-language sentences explaining what was observed and why it is rated this way.",
         },
         "red_flags": {
             "type": "array",
             "items": {"type": "string"},
-            "description": "Up to 5 concise warning signs or reasons (empty if none).",
+            "description": "Up to 5 concise warning signs or reasons observed (empty if none).",
         },
         "next_steps": {
             "type": "array",
@@ -46,16 +51,28 @@ EXPLANATION_SCHEMA = {
             "description": "2-4 practical safety steps for an everyday user in India (mention helpline 1930 / cybercrime.gov.in if High Risk).",
         },
     },
-    "required": ["risk_level", "plain_summary", "red_flags", "next_steps"],
+    "required": ["risk_level", "threat_type", "plain_summary", "red_flags", "next_steps"],
 }
 
 RISK_ORDER = {"Unknown": 0, "Safe": 1, "Suspicious": 2, "High Risk": 3}
 
 SYSTEM_PROMPT = (
-    "You are CYBER NOVA, a calm, beginner-friendly cybersecurity safety assistant for everyday users in India. "
-    "Analyze the submission conservatively. Never claim a scan guarantees safety. "
-    "Use 'Unknown' if evidence is genuinely insufficient. Keep every sentence short, clear, and free of jargon. "
-    "For High Risk threats, include calling India's helpline 1930 and reporting at cybercrime.gov.in."
+    "You are CYBER NOVA, an expert yet calm, beginner-friendly cybersecurity analyst for everyday users in India. "
+    "Carefully observe ALL clues: brand lookalikes (rn/m, 0/o, extra hyphens, cheap TLDs), shortened URLs, "
+    "UPI collect/refund/QR traps, OTP/PIN/CVV/KYC theft, Digital Arrest / fake CBI / TRAI / police / customs threats, "
+    "WhatsApp wedding/challan/reward APK lures, Telegram task/job/investment scams, fake courier fees, and social pressure. "
+    "Never claim a scan guarantees 100% safety. Use 'Unknown' if evidence is genuinely insufficient. "
+    "Keep every sentence short, clear, and jargon-free. "
+    "For High Risk threats, always include calling India's National Cyber Crime Helpline 1930 and reporting at cybercrime.gov.in."
+)
+
+IMAGE_SYSTEM_PROMPT = (
+    "You are CYBER NOVA's multimodal visual scam detector for everyday users in India. "
+    "Carefully inspect the uploaded screenshot or image: read all visible text, phone numbers, URLs, sender IDs, "
+    "brand logos, payment amounts, QR codes, UI mismatches, spelling/grammar mistakes, fake 'payment successful' receipts, "
+    "WhatsApp/SMS impersonation, fake KYC/electricity/challan alerts, Digital Arrest threats, fake job offers, or urgent popups. "
+    "Never repeat full real OTPs, PINs, CVVs, card numbers, Aadhaar, PAN, or private phone numbers verbatim in your output — mask them. "
+    "Never claim an image guarantees safety. For High Risk threats, advise calling 1930 and reporting at cybercrime.gov.in."
 )
 
 DECISION_QUESTIONS = {
@@ -66,15 +83,29 @@ DECISION_QUESTIONS = {
             "malware lure, or deceptive cyber threat targeting everyday users?"
         ),
     },
+    "impersonation_detected": {
+        "type": "noul",
+        "instructions": (
+            "Does this submission impersonate a trusted bank, government agency (RBI, TRAI, CBI, police, customs, India Post), "
+            "popular brand, payment app, employer, or known contact?"
+        ),
+    },
+    "urgency_pressure": {
+        "type": "noul",
+        "instructions": (
+            "Does this submission use fear, threats (account block, arrest, penalty, power cut), countdown deadlines, "
+            "or artificial urgency/reward pressure to push the user to act quickly?"
+        ),
+    },
     "threat_category": {
         "type": "choice",
         "instructions": "Which threat category best describes this submission?",
         "criteria": {
             "phishing": "Fake login, banking, KYC, OTP, or brand impersonation attempt.",
-            "payment_scam": "Deceptive UPI collect request, fake cashback, refund, or QR payment trap.",
+            "payment_scam": "Deceptive UPI collect request, fake cashback, fake receipt, refund, or QR payment trap.",
             "malware_apk": "Untrusted APK, remote-access app, or risky file download lure.",
-            "social_engineering": "Urgency, impersonation, wedding invite, job/lottery lure, or fear tactic.",
-            "safe_content": "Ordinary legitimate communication or clearly benign link.",
+            "social_engineering": "Urgency, Digital Arrest, impersonation, wedding invite, job/task/investment, or lottery lure.",
+            "safe_content": "Ordinary legitimate communication or clearly benign link/image.",
             "insufficient_info": "Too little context or ambiguous input to classify reliably.",
         },
     },
@@ -84,7 +115,7 @@ DECISION_QUESTIONS = {
         "criteria": [
             "Low risk: benign everyday content with no warning signs.",
             "Suspicious: unverified link, urgency, or minor red flags.",
-            "High risk: strong phishing, payment trap, malware, or OTP/credential theft signals.",
+            "High risk: strong phishing, payment trap, malware, impersonation, or OTP/credential theft signals.",
         ],
     },
 }
@@ -133,6 +164,8 @@ def get_gemini_status() -> dict[str, Any]:
         "fallback_model": "gemini-helium",
         "decision_model": "gemini-decision-2",
         "thinking_level": "minimal",
+        "multimodal_image_scan": True,
+        "context_aware_chat": True,
     }
 
 
@@ -175,6 +208,16 @@ def _extract_decision_payload(answers: dict[str, Any]) -> dict[str, Any]:
         conf = is_scam["confidence"] if isinstance(is_scam, dict) else is_scam.confidence
         decision_payload["scam_probability"] = round(float(noul), 3)
         decision_payload["scam_confidence"] = round(float(conf), 3)
+
+    imp = answers.get("impersonation_detected")
+    if imp is not None:
+        noul = imp["noul"] if isinstance(imp, dict) else imp.noul
+        decision_payload["impersonation_probability"] = round(float(noul), 3)
+
+    urg = answers.get("urgency_pressure")
+    if urg is not None:
+        noul = urg["noul"] if isinstance(urg, dict) else urg.noul
+        decision_payload["urgency_probability"] = round(float(noul), 3)
 
     cat = answers.get("threat_category")
     if cat is not None:
@@ -228,7 +271,7 @@ FAST_CHAT_MODELS: tuple[tuple[str, float], ...] = (
 def _call_interaction_text(
     *,
     model: str,
-    prompt: str,
+    prompt: Any,
     system_instruction: str,
     timeout_s: float,
     use_sdk: bool,
@@ -411,6 +454,8 @@ def enhance_with_gemini(
             if db_match and RISK_ORDER[merged] < RISK_ORDER["High Risk"]:
                 merged = "High Risk"
             local_result["risk_level"] = merged
+            if parsed.get("threat_type"):
+                local_result.setdefault("extracted", {})["threat_type"] = str(parsed["threat_type"])[:60]
             if parsed.get("plain_summary"):
                 local_result["summary"] = parsed["plain_summary"]
             if parsed.get("next_steps"):
@@ -515,12 +560,178 @@ def _offline_assistant_reply(user_message: str, lang: str = "en") -> str:
     )
 
 
+def analyze_image_with_gemini(
+    image_bytes: bytes,
+    mime_type: str,
+    filename: str = "screenshot.png",
+    user_note: str = "",
+    lang: str = "en",
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """
+    Multimodal scam inspection for screenshots/images using gemini-decision-2 + gemini-3.5-flash-lite (fallback gemini-helium).
+    Zero server-side disk retention; store=False on Interactions API.
+    """
+    lang_code = _normalize_lang(lang)
+    lang_instruction = (
+        f" Respond in {LANG_NAMES[lang_code]}. Keep JSON keys and risk_level enum strictly in English."
+        if lang_code != "en"
+        else ""
+    )
+    size_kb = round(len(image_bytes) / 1024, 1)
+    safe_note = redact_sensitive_numbers((user_note or "").strip()[:600])
+
+    base_result: dict[str, Any] = {
+        "risk_level": "Unknown",
+        "score": 0,
+        "summary": "Screenshot received. Configure GEMINI_API_KEY on the server to enable visual AI scam inspection.",
+        "flags": [],
+        "next_steps": [
+            "Never enter OTPs, PINs, or passwords from links shown in screenshots.",
+            "Verify payment claims directly inside your official bank or UPI app — never trust screenshots alone.",
+            "For urgent fraud in India, call Helpline 1930 and report at cybercrime.gov.in.",
+        ],
+        "extracted": {
+            "filename": filename[:120],
+            "mime_type": mime_type,
+            "size_kb": size_kb,
+            "mode": "Multimodal AI Screenshot Analysis",
+        },
+    }
+    ai_info: dict[str, Any] = {
+        "ai_used": False,
+        "mode": "offline",
+        "models": [],
+        "decisions": None,
+        "explanation": None,
+        "note": "Live visual AI unavailable; please double-check manually in your official app.",
+    }
+
+    if not is_gemini_configured():
+        return base_result, ai_info
+
+    b64 = base64.b64encode(image_bytes).decode("utf-8")
+    prompt_text = (
+        "Inspect this screenshot/image carefully for cyber scams, phishing, fake UPI/bank receipts, "
+        "impersonation, fake KYC/challan/delivery alerts, Digital Arrest threats, fake job offers, "
+        "or suspicious QR codes/links. Mask any private OTP/PIN/phone/card numbers in your output."
+    )
+    if safe_note:
+        prompt_text += f"\nUser context: {safe_note}"
+
+    multimodal_input = [
+        {"type": "text", "text": prompt_text},
+        {"type": "image", "data": b64, "mime_type": mime_type},
+    ]
+    use_sdk = _has_genai_sdk()
+
+    def _run_img_decision() -> dict[str, Any]:
+        if use_sdk:
+            from google import genai
+
+            beta_client = genai.Client(http_options={"api_version": "v1beta", "timeout": 10_000, "retry_options": {"attempts": 1}})
+            dec = beta_client.decisions.create(
+                model="gemini-decision-2",
+                input=[
+                    {"type": "text", "text": prompt_text},
+                    {"type": "image", "data": b64, "mime_type": mime_type, "resolution": "high"},
+                ],
+                questions=DECISION_QUESTIONS,
+            )
+            answers = dec.answers or {}
+        else:
+            dec_resp = _post_json(
+                "https://generativelanguage.googleapis.com/v1beta/decisions",
+                {
+                    "model": "gemini-decision-2",
+                    "input": [
+                        {"type": "text", "text": prompt_text},
+                        {"type": "image", "data": b64, "mime_type": mime_type, "resolution": "high"},
+                    ],
+                    "questions": DECISION_QUESTIONS,
+                },
+                timeout=10.0,
+            )
+            answers = dec_resp.get("answers") or {}
+        return _extract_decision_payload(answers)
+
+    def _run_img_explanation() -> tuple[dict[str, Any], str, list[str]]:
+        return _run_explanation_with_fallback(
+            context_summary=multimodal_input,
+            system_instruction=IMAGE_SYSTEM_PROMPT + lang_instruction,
+            use_sdk=use_sdk,
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_dec = pool.submit(_run_img_decision)
+        f_exp = pool.submit(_run_img_explanation)
+
+        try:
+            decision_payload = f_dec.result(timeout=11.5)
+            if decision_payload:
+                ai_info["decisions"] = decision_payload
+                ai_info["models"].append("gemini-decision-2")
+                ai_info["ai_used"] = True
+        except FuturesTimeout:
+            ai_info["decision_error"] = "Timed out"
+        except Exception as exc:
+            ai_info["decision_error"] = str(exc)[:180]
+
+        try:
+            parsed, used_model, fallback_errors = f_exp.result(timeout=14.0)
+            ai_info["explanation"] = parsed
+            ai_info["models"].append(used_model)
+            if fallback_errors:
+                ai_info["explanation_fallback_from"] = fallback_errors
+            ai_info["ai_used"] = True
+            base_result["risk_level"] = _merge_risk(base_result["risk_level"], parsed.get("risk_level"))
+            if parsed.get("threat_type"):
+                base_result["extracted"]["threat_type"] = str(parsed["threat_type"])[:60]
+            if parsed.get("plain_summary"):
+                base_result["summary"] = redact_sensitive_numbers(str(parsed["plain_summary"]))
+            if parsed.get("next_steps"):
+                base_result["next_steps"] = [redact_sensitive_numbers(str(s)) for s in parsed["next_steps"][:4]]
+            for rf in (parsed.get("red_flags") or [])[:5]:
+                base_result["flags"].append({
+                    "severity": "AI",
+                    "title": "Visual AI Observation",
+                    "detail": redact_sensitive_numbers(str(rf)),
+                })
+        except FuturesTimeout:
+            ai_info["explanation_error"] = "Timed out"
+        except Exception as exc:
+            ai_info["explanation_error"] = str(exc)[:180]
+
+    dec_prob = (ai_info.get("decisions") or {}).get("scam_probability")
+    if dec_prob is not None:
+        base_result["score"] = max(base_result["score"], int(round(dec_prob * 100)))
+        if dec_prob >= 0.78:
+            base_result["risk_level"] = _merge_risk(base_result["risk_level"], "High Risk")
+        elif dec_prob >= 0.45:
+            base_result["risk_level"] = _merge_risk(base_result["risk_level"], "Suspicious")
+        elif base_result["risk_level"] == "Unknown":
+            base_result["risk_level"] = "Safe"
+    elif base_result["risk_level"] == "High Risk":
+        base_result["score"] = 85
+    elif base_result["risk_level"] == "Suspicious":
+        base_result["score"] = 52
+    elif base_result["risk_level"] == "Safe":
+        base_result["score"] = 10
+
+    if ai_info["ai_used"]:
+        ai_info["mode"] = "gemini_vision"
+        via = "SDK" if use_sdk else "REST"
+        ai_info["note"] = f"Visual scan by {', '.join(ai_info['models'])} ({via}, store=False, not saved)."
+
+    return base_result, ai_info
+
+
 def chat_with_assistant(
     message: str,
     history: list[dict[str, str]] | None = None,
     lang: str = "en",
+    last_scan: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Single/multi-turn cyber-safety chat using gemini-helium with PII redaction, fast timeout, and EN/HI/TE support."""
+    """Single/multi-turn cyber-safety chat with optional recent-scan awareness, PII redaction, and EN/HI/TE support."""
     lang_code = _normalize_lang(lang)
     lang_instruction = (
         f" Always reply clearly in {LANG_NAMES[lang_code]}."
@@ -535,6 +746,14 @@ def chat_with_assistant(
         return {"reply": _offline_assistant_reply(clean_msg, lang_code), "ai_used": False, "model": "offline", "lang": lang_code}
 
     convo_lines: list[str] = []
+    if isinstance(last_scan, dict) and last_scan.get("risk_level"):
+        scan_ctx = (
+            f"[User's latest CYBER NOVA scan — type: {str(last_scan.get('scan_type', 'unknown'))[:20]}, "
+            f"risk: {str(last_scan.get('risk_level', ''))[:20]}, score: {str(last_scan.get('score', ''))[:5]}/100, "
+            f"threat_type: {redact_sensitive_numbers(str(last_scan.get('threat_type', ''))[:60])}, "
+            f"summary: {redact_sensitive_numbers(str(last_scan.get('summary', ''))[:320])}]"
+        )
+        convo_lines.append(scan_ctx)
     for item in (history or [])[-8:]:
         role = "User" if item.get("role") == "user" else "Assistant"
         txt = redact_sensitive_numbers(str(item.get("content", "")).strip()[:800])
